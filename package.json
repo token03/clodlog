@@ -1,0 +1,17 @@
+{
+  "name": "clodlog",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "devDependencies": {
+    "typescript": "^5",
+    "@types/bun": "latest"
+  },
+  "scripts": {
+    "dev:api":    "bun --filter api dev",
+    "dev:web":    "bun --filter web dev",
+    "dev:mobile": "bun --filter mobile start"
+  }
+}
