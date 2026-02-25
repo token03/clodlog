@@ -6,7 +6,6 @@
     "dev": "bun run --watch src/index.ts"
   },
   "dependencies": {
-    "@clodlog/shared": "workspace:*",
     "elysia": "latest"
   },
   "devDependencies": {

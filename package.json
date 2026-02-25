@@ -13,5 +13,8 @@
     "dev:api":    "bun --filter api dev",
     "dev:web":    "bun --filter web dev",
     "dev:mobile": "bun --filter mobile start"
+  },
+  "overrides": {
+    "@sinclair/typebox": "^0.34.15"
   }
 }
