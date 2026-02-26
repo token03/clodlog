@@ -1,7 +1,14 @@
 {
   "name": "@clodlog/shared",
   "version": "0.0.0",
+  "type": "module",
   "main": "./index.ts",
   "module": "./index.ts",
-  "exports": { ".": "./index.ts" }
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./types": "./src/types.ts",
+    "./api": "./src/api.ts"
+  },
+  "sideEffects": false
 }
