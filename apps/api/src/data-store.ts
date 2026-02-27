@@ -1,6 +1,13 @@
 import { readdir } from "node:fs/promises";
 import path from "node:path";
-import type { CardSet, ListResponse, Card, Deck, SetListQuery } from "@clodlog/shared";
+import type {
+  Card,
+  CardSet,
+  Deck,
+  Legalities,
+  ListResponse,
+  SetListQuery,
+} from "@clodlog/shared";
 import MiniSearch from "minisearch";
 import type {
   CardQuery,
@@ -13,11 +20,42 @@ import type {
   DeckRecord,
 } from "./types";
 
-const normalize = (value?: string) => (value ?? "").toLowerCase();
+const JSON_FILE_EXTENSION = /\.json$/i;
+const LEGAL_STATUS = "Legal";
+const DEFAULT_PAGE = 1;
+const DEFAULT_LIST_PAGE_SIZE = 30;
+const DEFAULT_SEARCH_PAGE_SIZE = 20;
+const MAX_LIST_PAGE_SIZE = 100;
+const MAX_SEARCH_PAGE_SIZE = 50;
+const MIN_SEARCH_TERM_LENGTH = 2;
+
+const normalize = (value?: string) => (value ?? "").trim().toLowerCase();
+
+const clampPageSize = (value: number | undefined, fallback: number, max: number) =>
+  Math.min(value ?? fallback, max);
+
+const resolveSetId = <T extends { setId?: string; set_id?: string }>(query: T) =>
+  query.setId ?? query.set_id;
+
+const matchesExact = (value: string | undefined, expected: string) =>
+  !expected || (value ?? "").toLowerCase() === expected;
+
+const matchesSome = (values: string[] | undefined, expected: string) =>
+  !expected || values?.some((value) => value.toLowerCase() === expected) === true;
+
+const isLegal = (legalities: Legalities, format?: keyof Legalities) =>
+  !format || legalities[format] === LEGAL_STATUS;
+
+const matchesSetSearch = (set: CardSet, query: string) =>
+  !query ||
+  set.name.toLowerCase().includes(query) ||
+  set.id.toLowerCase().includes(query) ||
+  set.series.toLowerCase().includes(query);
 
 function paginate<T>(items: T[], page: number, pageSize: number): ListResponse<T> {
   const total = items.length;
   const start = (page - 1) * pageSize;
+
   return {
     data: items.slice(start, start + pageSize),
     page,
@@ -26,6 +64,77 @@ function paginate<T>(items: T[], page: number, pageSize: number): ListResponse<T
     hasNextPage: start + pageSize < total,
   };
 }
+
+interface CardFilters {
+  setId?: string;
+  supertype: string;
+  subtype: string;
+  type: string;
+  rarity: string;
+  regulationMark: string;
+  legality?: keyof Legalities;
+}
+
+const getCardFilters = (
+  query: Pick<
+    CardQuery,
+    "setId" | "set_id" | "supertype" | "subtype" | "type" | "rarity" | "regulationMark" | "legality"
+  >
+): CardFilters => ({
+  setId: resolveSetId(query),
+  supertype: normalize(query.supertype),
+  subtype: normalize(query.subtype),
+  type: normalize(query.type),
+  rarity: normalize(query.rarity),
+  regulationMark: normalize(query.regulationMark),
+  legality: query.legality,
+});
+
+const matchesCardFilters = (card: CardRecord, filters: CardFilters) => {
+  if (filters.setId && card.setId !== filters.setId) {
+    return false;
+  }
+
+  if (!matchesExact(card.supertype, filters.supertype)) {
+    return false;
+  }
+
+  if (!matchesSome(card.subtypes, filters.subtype)) {
+    return false;
+  }
+
+  if (!matchesSome(card.types, filters.type)) {
+    return false;
+  }
+
+  if (!matchesExact(card.rarity, filters.rarity)) {
+    return false;
+  }
+
+  if (!matchesExact(card.regulationMark, filters.regulationMark)) {
+    return false;
+  }
+
+  return isLegal(card.legalities, filters.legality);
+};
+
+interface DeckFilters {
+  setId?: string;
+  type: string;
+}
+
+const getDeckFilters = (query: Pick<DeckQuery, "setId" | "set_id" | "type">): DeckFilters => ({
+  setId: resolveSetId(query),
+  type: normalize(query.type),
+});
+
+const matchesDeckFilters = (deck: DeckRecord, filters: DeckFilters) => {
+  if (filters.setId && deck.setId !== filters.setId) {
+    return false;
+  }
+
+  return matchesSome(deck.types, filters.type);
+};
 
 export class PokemonDataStore {
   sets: CardSet[] = [];
@@ -51,90 +160,135 @@ export class PokemonDataStore {
   }
 
   private async init(dataRoot: string) {
-    const setsPath = path.join(dataRoot, "sets", "en.json");
-    this.sets = await Bun.file(setsPath).json();
-
-    for (const set of this.sets) {
-      this.setById.set(set.id, set);
-    }
+    await this.loadSets(path.join(dataRoot, "sets", "en.json"));
 
     const cardsPath = path.join(dataRoot, "cards", "en");
     const decksPath = path.join(dataRoot, "decks", "en");
 
-    const [cardFiles, deckFiles] = await Promise.all([
-      readdir(cardsPath),
-      readdir(decksPath),
-    ]);
+    await Promise.all([this.loadCards(cardsPath), this.loadDecks(decksPath)]);
+  }
 
-    const cardDocs: CardSearchDocument[] = [];
+  private async readJson<T>(filePath: string): Promise<T> {
+    return Bun.file(filePath).json() as Promise<T>;
+  }
 
-    await Promise.all(
-      cardFiles
-        .filter((f) => f.endsWith(".json"))
-        .map(async (fileName) => {
-          const setId = fileName.replace(/\.json$/i, "");
-          const cards: Card[] = await Bun.file(path.join(cardsPath, fileName)).json();
-          const setCards: CardRecord[] = [];
+  private async listJsonFiles(directory: string): Promise<string[]> {
+    const files = await readdir(directory);
+    return files.filter((fileName) => fileName.endsWith(".json"));
+  }
 
-          for (const card of cards) {
-            const record: CardRecord = {
-              ...card,
-              setId,
-              searchName: card.name.toLowerCase(),
-            };
+  private fileNameToSetId(fileName: string): string {
+    return fileName.replace(JSON_FILE_EXTENSION, "");
+  }
 
-            this.cards.push(record);
-            setCards.push(record);
-            this.cardById.set(record.id, record);
+  private async loadSets(setsPath: string) {
+    this.sets = await this.readJson<CardSet[]>(setsPath);
 
-            this.cardSummaryById.set(record.id, {
-              id: record.id,
-              name: record.name,
-              number: record.number,
-              setId: record.setId,
-              supertype: record.supertype,
-              subtypes: record.subtypes,
-              types: record.types,
-              rarity: record.rarity,
-              regulationMark: record.regulationMark,
-              images: record.images,
-            });
+    for (const set of this.sets) {
+      this.setById.set(set.id, set);
+    }
+  }
 
-            cardDocs.push({
-              id: record.id,
-              name: record.name,
-              number: record.number,
-              setId: record.setId,
-              setName: this.setById.get(record.setId)?.name ?? "",
-            });
-          }
-          this.cardsBySetId.set(setId, setCards);
-        })
+  private async loadCards(cardsPath: string) {
+    const cardFiles = await this.listJsonFiles(cardsPath);
+    const documentsByFile = await Promise.all(
+      cardFiles.map((fileName) => this.loadCardsFromFile(cardsPath, fileName))
     );
 
-    this.cardSearchIndex.addAll(cardDocs);
+    this.cardSearchIndex.addAll(documentsByFile.flat());
+  }
 
-    await Promise.all(
-      deckFiles
-        .filter((f) => f.endsWith(".json"))
-        .map(async (fileName) => {
-          const setId = fileName.replace(/\.json$/i, "");
-          const decks: Deck[] = await Bun.file(path.join(decksPath, fileName)).json();
-          const setDecks: DeckRecord[] = [];
+  private async loadCardsFromFile(
+    cardsPath: string,
+    fileName: string
+  ): Promise<CardSearchDocument[]> {
+    const setId = this.fileNameToSetId(fileName);
+    const cards = await this.readJson<Card[]>(path.join(cardsPath, fileName));
 
-          for (const deck of decks) {
-            const record: DeckRecord = {
-              ...deck,
-              setId,
-              searchName: deck.name.toLowerCase(),
-            };
-            this.decks.push(record);
-            setDecks.push(record);
-            this.deckById.set(record.id, record);
-          }
-          this.decksBySetId.set(setId, setDecks);
-        })
-    );
+    const setCards: CardRecord[] = [];
+    const documents: CardSearchDocument[] = [];
+
+    for (const card of cards) {
+      const record = this.createCardRecord(card, setId);
+
+      this.cards.push(record);
+      setCards.push(record);
+      this.cardById.set(record.id, record);
+      this.cardSummaryById.set(record.id, this.toCardSummary(record));
+      documents.push(this.toCardSearchDocument(record));
+    }
+
+    this.cardsBySetId.set(setId, setCards);
+
+    return documents;
+  }
+
+  private createCardRecord(card: Card, setId: string): CardRecord {
+    return {
+      ...card,
+      setId,
+      searchName: card.name.toLowerCase(),
+    };
+  }
+
+  private toCardSummary(card: CardRecord): CardSummary {
+    return {
+      id: card.id,
+      name: card.name,
+      number: card.number,
+      setId: card.setId,
+      supertype: card.supertype,
+      subtypes: card.subtypes,
+      types: card.types,
+      rarity: card.rarity,
+      regulationMark: card.regulationMark,
+      images: card.images,
+    };
+  }
+
+  private toCardSearchDocument(card: CardRecord): CardSearchDocument {
+    return {
+      id: card.id,
+      name: card.name,
+      number: card.number,
+      setId: card.setId,
+      setName: this.setById.get(card.setId)?.name ?? "",
+    };
+  }
+
+  private async loadDecks(decksPath: string) {
+    const deckFiles = await this.listJsonFiles(decksPath);
+
+    await Promise.all(deckFiles.map((fileName) => this.loadDecksFromFile(decksPath, fileName)));
+  }
+
+  private async loadDecksFromFile(decksPath: string, fileName: string) {
+    const setId = this.fileNameToSetId(fileName);
+    const decks = await this.readJson<Deck[]>(path.join(decksPath, fileName));
+
+    const setDecks: DeckRecord[] = [];
+
+    for (const deck of decks) {
+      const record = this.createDeckRecord(deck, setId);
+
+      this.decks.push(record);
+      setDecks.push(record);
+      this.deckById.set(record.id, record);
+    }
+
+    this.decksBySetId.set(setId, setDecks);
+  }
+
+  private createDeckRecord(deck: Deck, setId: string): DeckRecord {
+    return {
+      ...deck,
+      setId,
+      searchName: deck.name.toLowerCase(),
+    };
+  }
+
+  private getCardSummary(card: CardRecord): CardSummary {
+    return this.cardSummaryById.get(card.id) ?? this.toCardSummary(card);
   }
 
   get stats() {
@@ -148,16 +302,24 @@ export class PokemonDataStore {
   listSets(query: SetListQuery): ListResponse<CardSet> {
     const q = normalize(query.q);
     const series = normalize(query.series);
-    const legality = query.legality;
 
     const filtered = this.sets.filter((set) => {
-      if (q && !(set.name.toLowerCase().includes(q) || set.id.toLowerCase().includes(q) || set.series.toLowerCase().includes(q))) return false;
-      if (series && set.series.toLowerCase() !== series) return false;
-      if (legality && set.legalities[legality] !== "Legal") return false;
-      return true;
+      if (!matchesSetSearch(set, q)) {
+        return false;
+      }
+
+      if (series && set.series.toLowerCase() !== series) {
+        return false;
+      }
+
+      return isLegal(set.legalities, query.legality);
     });
 
-    return paginate(filtered, query.page ?? 1, Math.min(query.pageSize ?? 30, 100));
+    return paginate(
+      filtered,
+      query.page ?? DEFAULT_PAGE,
+      clampPageSize(query.pageSize, DEFAULT_LIST_PAGE_SIZE, MAX_LIST_PAGE_SIZE)
+    );
   }
 
   getSet(id: string): CardSet | undefined {
@@ -165,21 +327,19 @@ export class PokemonDataStore {
   }
 
   searchCards(query: CardSearchQuery): ListResponse<CardSummary | CardRecord> {
-    const searchTerm = query.q?.trim();
-    const page = query.page ?? 1;
-    const pageSize = Math.min(query.limit ?? query.pageSize ?? 20, 50);
+    const searchTerm = query.q?.trim() ?? "";
+    const page = query.page ?? DEFAULT_PAGE;
+    const pageSize = clampPageSize(
+      query.limit ?? query.pageSize,
+      DEFAULT_SEARCH_PAGE_SIZE,
+      MAX_SEARCH_PAGE_SIZE
+    );
 
-    if (!searchTerm || searchTerm.length < 2) {
+    if (searchTerm.length < MIN_SEARCH_TERM_LENGTH) {
       return paginate([], page, pageSize);
     }
 
-    const setId = query.setId ?? query.set_id;
-    const supertype = normalize(query.supertype);
-    const subtype = normalize(query.subtype);
-    const type = normalize(query.type);
-    const rarity = normalize(query.rarity);
-    const regulationMark = normalize(query.regulationMark);
-    const legality = query.legality;
+    const filters = getCardFilters(query);
 
     const results = this.cardSearchIndex.search(searchTerm, {
       prefix: true,
@@ -193,25 +353,24 @@ export class PokemonDataStore {
 
     for (const result of results) {
       const cardId = String(result.id);
-      if (seenCardIds.has(cardId)) continue;
+
+      if (seenCardIds.has(cardId)) {
+        continue;
+      }
+
       seenCardIds.add(cardId);
 
       const card = this.cardById.get(cardId);
-      if (!card) continue;
-      if (setId && card.setId !== setId) continue;
-      if (supertype && card.supertype.toLowerCase() !== supertype) continue;
-      if (subtype && !card.subtypes?.some((s) => s.toLowerCase() === subtype)) continue;
-      if (type && !card.types?.some((t) => t.toLowerCase() === type)) continue;
-      if (rarity && (card.rarity ?? "").toLowerCase() !== rarity) continue;
-      if (regulationMark && (card.regulationMark ?? "").toLowerCase() !== regulationMark) continue;
-      if (legality && card.legalities[legality] !== "Legal") continue;
+      if (!card || !matchesCardFilters(card, filters)) {
+        continue;
+      }
 
       rankedCards.push(card);
     }
 
     if (query.view === "simple") {
       return paginate(
-        rankedCards.map((c) => this.cardSummaryById.get(c.id)!),
+        rankedCards.map((card) => this.getCardSummary(card)),
         page,
         pageSize
       );
@@ -222,33 +381,24 @@ export class PokemonDataStore {
 
   listCards(query: CardQuery): ListResponse<CardSummary | CardRecord> {
     const q = normalize(query.q);
-    const setId = query.setId ?? query.set_id;
-    const supertype = normalize(query.supertype);
-    const subtype = normalize(query.subtype);
-    const type = normalize(query.type);
-    const rarity = normalize(query.rarity);
-    const regulationMark = normalize(query.regulationMark);
-    const legality = query.legality;
+    const filters = getCardFilters(query);
 
-    const baseList = setId ? (this.cardsBySetId.get(setId) ?? []) : this.cards;
+    const baseList = filters.setId ? (this.cardsBySetId.get(filters.setId) ?? []) : this.cards;
 
     const filtered = baseList.filter((card) => {
-      if (q && !card.searchName.includes(q)) return false;
-      if (supertype && card.supertype.toLowerCase() !== supertype) return false;
-      if (subtype && !card.subtypes?.some((s) => s.toLowerCase() === subtype)) return false;
-      if (type && !card.types?.some((t) => t.toLowerCase() === type)) return false;
-      if (rarity && (card.rarity ?? "").toLowerCase() !== rarity) return false;
-      if (regulationMark && (card.regulationMark ?? "").toLowerCase() !== regulationMark) return false;
-      if (legality && card.legalities[legality] !== "Legal") return false;
-      return true;
+      if (q && !card.searchName.includes(q)) {
+        return false;
+      }
+
+      return matchesCardFilters(card, filters);
     });
 
-    const page = query.page ?? 1;
-    const pageSize = Math.min(query.pageSize ?? 30, 100);
+    const page = query.page ?? DEFAULT_PAGE;
+    const pageSize = clampPageSize(query.pageSize, DEFAULT_LIST_PAGE_SIZE, MAX_LIST_PAGE_SIZE);
 
     if (query.view === "simple") {
       return paginate(
-        filtered.map((c) => this.cardSummaryById.get(c.id)!),
+        filtered.map((card) => this.getCardSummary(card)),
         page,
         pageSize
       );
@@ -258,23 +408,33 @@ export class PokemonDataStore {
   }
 
   getCard(id: string, view: CardView = "detailed"): CardSummary | CardRecord | undefined {
-    return view === "simple" ? this.cardSummaryById.get(id) : this.cardById.get(id);
+    if (view === "simple") {
+      const card = this.cardById.get(id);
+      return card ? this.getCardSummary(card) : undefined;
+    }
+
+    return this.cardById.get(id);
   }
 
   listDecks(query: DeckQuery): ListResponse<DeckRecord> {
     const q = normalize(query.q);
-    const setId = query.setId ?? query.set_id;
-    const type = normalize(query.type);
+    const filters = getDeckFilters(query);
 
-    const baseList = setId ? (this.decksBySetId.get(setId) ?? []) : this.decks;
+    const baseList = filters.setId ? (this.decksBySetId.get(filters.setId) ?? []) : this.decks;
 
     const filtered = baseList.filter((deck) => {
-      if (q && !deck.searchName.includes(q)) return false;
-      if (type && !deck.types.some((t) => t.toLowerCase() === type)) return false;
-      return true;
+      if (q && !deck.searchName.includes(q)) {
+        return false;
+      }
+
+      return matchesDeckFilters(deck, filters);
     });
 
-    return paginate(filtered, query.page ?? 1, Math.min(query.pageSize ?? 30, 100));
+    return paginate(
+      filtered,
+      query.page ?? DEFAULT_PAGE,
+      clampPageSize(query.pageSize, DEFAULT_LIST_PAGE_SIZE, MAX_LIST_PAGE_SIZE)
+    );
   }
 
   getDeck(id: string): DeckRecord | undefined {
