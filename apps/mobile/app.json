@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "mobile",
-    "slug": "mobile",
+    "name": "clodlog/mobile",
+    "slug": "clodlog/mobile",
     "scheme": "clodlog",
     "version": "1.0.0",
     "orientation": "portrait",
