@@ -1,15 +1,5 @@
 # clodlog
 
-To install dependencies:
+monorepo for clodlog, a pokemon tcg visualizer, price tracker and collection manager.
 
-```bash
-bun install
-```
 
-To run:
-
-```bash
-bun run index.ts
-```
-
-This project was created using `bun init` in bun v1.3.9. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
