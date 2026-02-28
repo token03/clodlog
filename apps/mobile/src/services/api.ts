@@ -1,5 +1,5 @@
 import { treaty } from "@elysiajs/eden";
-import type { App } from "../types/api";
+import type { App } from "@clodlog/api"; 
 
 const API_URL = "localhost:3000";
 

@@ -1,5 +1,5 @@
 {
-  "name": "clodlog/web",
+  "name": "@clodlog/web",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@clodlog/api": "workspace:*",
     "@elysiajs/eden": "^1.4.8",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
