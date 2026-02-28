@@ -1,24 +1,19 @@
-import { Elysia, t } from "elysia";
+import { Elysia } from "elysia";
 import type { PokemonDataStore } from "../data-store";
-import { idParamsSchema, legalitySchema, notFound, paginationSchema } from "./schemas";
+import { idParamsSchema, notFound, setListQuerySchema } from "./schemas";
 
-const setListQuerySchema = t.Object({
-  q: t.Optional(t.String()),
-  series: t.Optional(t.String()),
-  legality: t.Optional(legalitySchema),
-  ...paginationSchema,
-});
+type NotFoundContext = Parameters<typeof notFound>[0];
+type SetListQuery = Parameters<PokemonDataStore["listSets"]>[0];
 
-export const createSetsRoutes = (dataStore: PokemonDataStore) =>
-  new Elysia({ prefix: "/sets" })
-    .get("/", ({ query }) => dataStore.listSets(query), {
-      query: setListQuerySchema,
-    })
-    .get(
-      "/:id",
-      ({ params, set }) => {
-        const record = dataStore.getSet(params.id);
-        return record ? { data: record } : notFound(set, "Set");
-      },
-      { params: idParamsSchema }
-    );
+export const createSetsRoutes = (dataStore: PokemonDataStore) => {
+  const listSets = ({ query }: { query: SetListQuery }) => dataStore.listSets(query);
+
+  const getSet = ({ params, set }: { params: { id: string }; set: NotFoundContext }) => {
+    const record = dataStore.getSet(params.id);
+    return record ? { data: record } : notFound(set, "Set");
+  };
+
+  return new Elysia({ prefix: "/sets" })
+    .get("/", listSets, { query: setListQuerySchema })
+    .get("/:id", getSet, { params: idParamsSchema });
+};

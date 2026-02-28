@@ -1,41 +1,41 @@
-import { Elysia, t } from "elysia";
+import { Elysia } from "elysia";
 import type { PokemonDataStore } from "../data-store";
 import {
-  cardFilters,
+  cardDetailQuerySchema,
+  cardListQuerySchema,
+  cardSearchQuerySchema,
   idParamsSchema,
   notFound,
-  paginationSchema,
-  viewSchema,
 } from "./schemas";
 
-const cardListQuerySchema = t.Object({ ...cardFilters, ...paginationSchema });
+type NotFoundContext = Parameters<typeof notFound>[0];
+type CardListQuery = Parameters<PokemonDataStore["listCards"]>[0];
+type CardSearchQuery = Parameters<PokemonDataStore["searchCards"]>[0];
 
-const cardSearchQuerySchema = t.Object({
-  ...cardFilters,
-  page: t.Optional(t.Numeric({ minimum: 1, default: 1 })),
-  pageSize: t.Optional(t.Numeric({ minimum: 1, maximum: 50, default: 20 })),
-  limit: t.Optional(t.Numeric({ minimum: 1, maximum: 50 })),
-});
+export const createCardsRoutes = (dataStore: PokemonDataStore) => {
+  const listCards = ({ query }: { query: CardListQuery }) => dataStore.listCards(query);
 
-const cardDetailQuerySchema = t.Object({ view: t.Optional(viewSchema) });
+  const searchCards = ({ query }: { query: CardSearchQuery }) => dataStore.searchCards(query);
 
-export const createCardsRoutes = (dataStore: PokemonDataStore) =>
-  new Elysia({ prefix: "/cards" })
-    .get("/", ({ query }) => dataStore.listCards(query), {
-      query: cardListQuerySchema,
-    })
-    .get("/search", ({ query }) => dataStore.searchCards(query), {
-      query: cardSearchQuerySchema,
-    })
-    .get(
-      "/:id",
-      ({ params, query, set }) => {
-        const view = query.view === "simple" ? "simple" : "detailed";
-        const record = dataStore.getCard(params.id, view);
-        return record ? { data: record } : notFound(set, "Card");
-      },
-      {
-        params: idParamsSchema,
-        query: cardDetailQuerySchema,
-      }
-    );
+  const getCardDetail = ({
+    params,
+    query,
+    set,
+  }: {
+    params: { id: string };
+    query: Pick<CardSearchQuery, "view">;
+    set: NotFoundContext;
+  }) => {
+    const view = query.view === "simple" ? "simple" : "detailed";
+    const record = dataStore.getCard(params.id, view);
+    return record ? { data: record } : notFound(set, "Card");
+  };
+
+  return new Elysia({ prefix: "/cards" })
+    .get("/", listCards, { query: cardListQuerySchema })
+    .get("/search", searchCards, { query: cardSearchQuerySchema })
+    .get("/:id", getCardDetail, {
+      params: idParamsSchema,
+      query: cardDetailQuerySchema,
+    });
+};

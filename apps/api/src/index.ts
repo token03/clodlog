@@ -6,11 +6,13 @@ import { createSetsRoutes } from "./routes/sets";
 
 const dataStore = await PokemonDataStore.load();
 
+const getApiStatus = () => ({
+  ok: true,
+  stats: dataStore.stats,
+});
+
 export const app = new Elysia()
-  .get("/", () => ({
-    ok: true,
-    stats: dataStore.stats,
-  }))
+  .get("/", getApiStatus)
   .use(createSetsRoutes(dataStore))
   .use(createCardsRoutes(dataStore))
   .use(createDecksRoutes(dataStore))
