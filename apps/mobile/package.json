@@ -1,7 +1,7 @@
 {
   "name": "@clodlog/mobile",
   "version": "1.0.0",
-  "main": "index.ts",
+  "main": "index.js",
   "scripts": {
     "start": "expo start --go --tunnel",
     "android": "expo start --android",

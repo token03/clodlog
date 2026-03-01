@@ -1,28 +1,37 @@
-import { Button, H1, Paragraph, Separator, YStack, XStack } from 'tamagui'
-import { ChevronRight, Activity } from '@tamagui/lucide-icons'
+import { useQuery } from '@tanstack/react-query';
+import { YStack, Text, Spinner, ScrollView } from 'tamagui';
+import { getSets } from '../services/sets';
 
 export function BrowseScreen() {
-  return (
-    <YStack f={1} jc="center" ai="center" p="$4" gap="$4" bc="$background">
-      <YStack ai="center" gap="$2">
-        <H1 ta="center">Tamagui Test</H1>
-        <Paragraph color="$colorHover" ta="center">
-          If you see this styled, your setup is working!
-        </Paragraph>
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['sets'],
+    queryFn: () => getSets()
+  });
+
+  if (isLoading) {
+    return (
+      <YStack f={1} ai="center" jc="center">
+        <Spinner size="large" color="$orange10" />
       </YStack>
+    );
+  }
 
-      <Separator />
+  if (error) {
+    return (
+      <YStack f={1} ai="center" jc="center" p="$4">
+        <Text color="$red10">Error: {(error as Error).message}</Text>
+      </YStack>
+    );
+  }
 
-      <XStack gap="$2">
-        <Button icon={Activity}>
-          Active Theme
-        </Button>
-        
-        <Button iconAfter={ChevronRight} variant="outlined">
-          Outlined
-        </Button>
-      </XStack>
-
+  return (
+    <YStack f={1} bc="$background" p="$2">
+      <ScrollView>
+        <Text fontSize="$6" fontWeight="bold" mb="$2">Raw API Output:</Text>
+        <Text fontSize="$2">
+          {JSON.stringify(data, null, 2)}
+        </Text>
+      </ScrollView>
     </YStack>
-  )
+  );
 }

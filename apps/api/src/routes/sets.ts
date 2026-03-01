@@ -1,12 +1,14 @@
 import { Elysia } from "elysia";
 import type { PokemonDataStore } from "../data-store";
-import { idParamsSchema, notFound, setListQuerySchema } from "./schemas";
+import { idParamsSchema, notFound } from "./schemas";
 
 type NotFoundContext = Parameters<typeof notFound>[0];
-type SetListQuery = Parameters<PokemonDataStore["listSets"]>[0];
 
 export const createSetsRoutes = (dataStore: PokemonDataStore) => {
-  const listSets = ({ query }: { query: SetListQuery }) => dataStore.listSets(query);
+  // list all sets
+  const listSets = () => {
+    return { data: dataStore.listSets() };
+  }
 
   const getSet = ({ params, set }: { params: { id: string }; set: NotFoundContext }) => {
     const record = dataStore.getSet(params.id);
@@ -14,6 +16,6 @@ export const createSetsRoutes = (dataStore: PokemonDataStore) => {
   };
 
   return new Elysia({ prefix: "/sets" })
-    .get("/", listSets, { query: setListQuerySchema })
+    .get("/", listSets, {})
     .get("/:id", getSet, { params: idParamsSchema });
 };

@@ -57,7 +57,6 @@ export const cardSearchQuerySchema = t.Intersect([
 
 export const cardDetailQuerySchema = t.Partial(t.Object({ view: viewSchema }));
 export const deckListQuerySchema = t.Intersect([t.Partial(deckFiltersBaseSchema), paginationSchema]);
-export const setListQuerySchema = t.Intersect([t.Partial(setFiltersBaseSchema), paginationSchema]);
 
 export const idParamsSchema = t.Object({ id: t.String() });
 

@@ -299,27 +299,8 @@ export class PokemonDataStore {
     };
   }
 
-  listSets(query: SetListQuery): ListResponse<CardSet> {
-    const q = normalize(query.q);
-    const series = normalize(query.series);
-
-    const filtered = this.sets.filter((set) => {
-      if (!matchesSetSearch(set, q)) {
-        return false;
-      }
-
-      if (series && set.series.toLowerCase() !== series) {
-        return false;
-      }
-
-      return isLegal(set.legalities, query.legality);
-    });
-
-    return paginate(
-      filtered,
-      query.page ?? DEFAULT_PAGE,
-      clampPageSize(query.pageSize, DEFAULT_LIST_PAGE_SIZE, MAX_LIST_PAGE_SIZE)
-    );
+  listSets(): CardSet[] {
+    return this.sets;
   }
 
   getSet(id: string): CardSet | undefined {
