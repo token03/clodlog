@@ -1,12 +1,18 @@
 import { defaultConfig } from '@tamagui/config/v5' 
 import { createTamagui } from 'tamagui'
 
-export const tamaguiConfig = createTamagui(defaultConfig)
+export const config = createTamagui({
+  ...defaultConfig,
+  settings: {
+    ...defaultConfig.settings,
+    onlyAllowShorthands:false
+  },
+})
 
-export type Conf = typeof tamaguiConfig
+export type Conf = typeof config
 
 declare module 'tamagui' {
   interface TamaguiCustomConfig extends Conf {}
 }
 
-export default tamaguiConfig
+export default config
