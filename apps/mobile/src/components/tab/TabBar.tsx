@@ -22,6 +22,7 @@ export const TAB_SCREENS: readonly TabScreenConfig[] = [
 ];
 
 const FloatingBar = styled(XStack, {
+  name: 'FloatingBar',
   pos: 'absolute',
   l: '$5',
   r: '$5',
@@ -32,6 +33,19 @@ const FloatingBar = styled(XStack, {
   br: '$10',
 });
 
+const AndroidFloatingBar = styled(FloatingBar, {
+  elevation: 8,
+});
+
+const IosFloatingBar = styled(FloatingBar, {
+  shadowColor: '$shadowColor',
+  shadowOffset: { width: 0, height: 4 },
+  shadowOpacity: 0.12,
+  shadowRadius: 12,
+});
+
+const BarContainer = Platform.OS === 'ios' ? IosFloatingBar : AndroidFloatingBar;
+
 export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
@@ -39,26 +53,12 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
 
   const activeColor = theme.accent1.val;
   const inactiveColor = theme.color.val;
-  const shadowColor = theme.shadowColor.val;
   const iconSize = Number(getVariableValue(tokens.size.$1));
   const minimumBottomInset = Number(getVariableValue(tokens.space.$5));
   const bottomInset = Math.max(insets.bottom, minimumBottomInset);
 
   return (
-    <FloatingBar
-      b={bottomInset}
-      style={Platform.select({
-        ios: {
-          shadowColor,
-          shadowOffset: { width: 0, height: 4 },
-          shadowOpacity: 0.12,
-          shadowRadius: 12,
-        },
-        android: {
-          elevation: 8,
-        },
-      })}
-    >
+    <BarContainer b={bottomInset}>
       {state.routes.map((route, index) => {
         const isFocused = state.index === index;
         const descriptor = descriptors[route.key];
@@ -100,6 +100,6 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
           </TabButton>
         );
       })}
-    </FloatingBar>
+    </BarContainer>
   );
 }
