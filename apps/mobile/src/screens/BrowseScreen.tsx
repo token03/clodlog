@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { YStack, Text, Spinner, ScrollView } from 'tamagui';
-import { getSets } from '../services/sets';
+import { getSetsBySeries } from '../services/sets';
 
 export function BrowseScreen() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['sets'],
-    queryFn: () => getSets()
+    queryFn: () => getSetsBySeries()
   });
 
   if (isLoading) {

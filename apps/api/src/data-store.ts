@@ -6,7 +6,6 @@ import type {
   Deck,
   Legalities,
   ListResponse,
-  SetListQuery,
 } from "@clodlog/shared";
 import MiniSearch from "minisearch";
 import type {
@@ -147,6 +146,7 @@ export class PokemonDataStore {
   cardsBySetId = new Map<string, CardRecord[]>();
   decksBySetId = new Map<string, DeckRecord[]>();
   cardSummaryById = new Map<string, CardSummary>();
+  setsBySeries = new Map<string, CardSet[]>();
 
   cardSearchIndex = new MiniSearch<CardSearchDocument>({
     fields: ["name", "number", "id", "setId", "setName"],
@@ -186,6 +186,10 @@ export class PokemonDataStore {
 
     for (const set of this.sets) {
       this.setById.set(set.id, set);
+
+      const seriesSets = this.setsBySeries.get(set.series) ?? [];
+      seriesSets.push(set);
+      this.setsBySeries.set(set.series, seriesSets);
     }
   }
 
@@ -301,6 +305,10 @@ export class PokemonDataStore {
 
   listSets(): CardSet[] {
     return this.sets;
+  }
+
+  listSetsBySeries(series: string): Record<string, CardSet[]> {
+    return Object.fromEntries(this.setsBySeries.entries());
   }
 
   getSet(id: string): CardSet | undefined {
