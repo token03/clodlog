@@ -1,4 +1,6 @@
 import { Platform } from 'react-native';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useTabBar } from '../../contexts/TabBarContext';
 import type { ComponentType } from 'react';
 import { BookOpen, Camera, MoreHorizontal, Search } from '@tamagui/lucide-icons';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
@@ -46,10 +48,19 @@ const IosFloatingBar = styled(FloatingBar, {
 
 const BarContainer = Platform.OS === 'ios' ? IosFloatingBar : AndroidFloatingBar;
 
+const AnimatedBarContainer = Animated.createAnimatedComponent(BarContainer);
+
 export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   const tokens = getTokens();
+  const { tabBarOffset } = useTabBar();
+
+  const animatedStyle = useAnimatedStyle(() => {
+    return {
+      transform: [{ translateY: tabBarOffset.value }],
+    };
+  });
 
   const activeColor = theme.accent1.val;
   const inactiveColor = theme.color.val;
@@ -58,7 +69,7 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const bottomInset = Math.max(insets.bottom, minimumBottomInset);
 
   return (
-    <BarContainer b={bottomInset}>
+    <AnimatedBarContainer b={bottomInset} style={animatedStyle}>
       {state.routes.map((route, index) => {
         const isFocused = state.index === index;
         const descriptor = descriptors[route.key];
@@ -100,6 +111,6 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
           </TabButton>
         );
       })}
-    </BarContainer>
+    </AnimatedBarContainer>
   );
 }

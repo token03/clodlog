@@ -1,9 +1,5 @@
-import { Text, View } from 'react-native';
+import { CardSearchScreen } from "../../screens/CardSearchScreen";
 
-export default function CardSearchScreen() {
-  return (
-    <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-      <Text>Card search screen</Text>
-    </View>
-  );
+export default function CardSearchRoute() {
+  return <CardSearchScreen />;
 }

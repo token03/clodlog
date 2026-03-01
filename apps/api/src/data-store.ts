@@ -89,6 +89,7 @@ const getCardFilters = (
   legality: query.legality,
 });
 
+// TODO: make this support csv for multiple values per field
 const matchesCardFilters = (card: CardRecord, filters: CardFilters) => {
   if (filters.setId && card.setId !== filters.setId) {
     return false;

@@ -1,41 +1,39 @@
-import { Elysia } from "elysia";
-import type { PokemonDataStore } from "../data-store";
-import {
-  cardDetailQuerySchema,
-  cardListQuerySchema,
-  cardSearchQuerySchema,
-  idParamsSchema,
-  notFound,
-} from "./schemas";
-
-type NotFoundContext = Parameters<typeof notFound>[0];
-type CardListQuery = Parameters<PokemonDataStore["listCards"]>[0];
-type CardSearchQuery = Parameters<PokemonDataStore["searchCards"]>[0];
+import { Elysia, t } from "elysia"
+import type { PokemonDataStore } from "../data-store"
 
 export const createCardsRoutes = (dataStore: PokemonDataStore) => {
-  const listCards = ({ query }: { query: CardListQuery }) => dataStore.listCards(query);
-
-  const searchCards = ({ query }: { query: CardSearchQuery }) => dataStore.searchCards(query);
-
-  const getCardDetail = ({
-    params,
-    query,
-    set,
-  }: {
-    params: { id: string };
-    query: Pick<CardSearchQuery, "view">;
-    set: NotFoundContext;
-  }) => {
-    const view = query.view === "simple" ? "simple" : "detailed";
-    const record = dataStore.getCard(params.id, view);
-    return record ? { data: record } : notFound(set, "Card");
-  };
-
   return new Elysia({ prefix: "/cards" })
-    .get("/", listCards, { query: cardListQuerySchema })
-    .get("/search", searchCards, { query: cardSearchQuerySchema })
-    .get("/:id", getCardDetail, {
-      params: idParamsSchema,
-      query: cardDetailQuerySchema,
-    });
-};
+    .get("/", ({ query }) => {
+      return dataStore.listCards(query) 
+    }, {
+      query: t.Object({
+        setId: t.Optional(t.String()),
+        supertype: t.Optional(t.String()),
+        page: t.Optional(t.Numeric()),
+        pageSize: t.Optional(t.Numeric())
+      })
+    })
+
+    .get("/search", ({ query }) => {
+      return dataStore.searchCards(query)
+    }, {
+      query: t.Object({
+        q: t.String(),
+        page: t.Optional(t.Numeric()),
+        pageSize: t.Optional(t.Numeric())
+      })
+    })
+
+    .get("/:id", ({ params, set }) => {
+      const card = dataStore.getCard(params.id, "detailed")
+      if (!card) {
+        set.status = 404
+        return { message: "Card not found" }
+      }
+      return { data: card }
+    }, {
+      params: t.Object({
+        id: t.String()
+      })
+    })
+}

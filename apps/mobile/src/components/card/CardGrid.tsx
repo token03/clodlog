@@ -4,19 +4,16 @@ import { useRouter } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 import type { Card } from '@clodlog/shared';
 import { CardThumbnail } from './CardThumbnail';
-
-export type CardGridItem = Pick<Card, 'id'> & {
-  imageUrl: Card['images']['small'];
-};
+import { CardSummary } from '@clodlog/api/src/types';
 
 interface CardGridProps {
-  cards: CardGridItem[];
+  cards: CardSummary[];
   numColumns?: number;
   columnSpacing?: number;
   rowSpacing?: number;
 }
 
-const DEFAULT_NUM_COLUMNS = 3;
+const DEFAULT_NUM_COLUMNS = 2;
 const DEFAULT_DRAW_DISTANCE = 0;
 
 export function CardGrid({
@@ -27,7 +24,7 @@ export function CardGrid({
 }: CardGridProps) {
   const router = useRouter();
 
-  const keyExtractor = useCallback((item: CardGridItem) => item.id, []);
+  const keyExtractor = useCallback((item: CardSummary) => item.id, []);
 
   const handlePress = useCallback(
     (id: string) => {
@@ -36,7 +33,7 @@ export function CardGrid({
     [router]
   );
 
-  const renderItem = useCallback<ListRenderItem<CardGridItem>>(
+  const renderItem = useCallback<ListRenderItem<CardSummary>>(
     ({ item }) => (
       <View
         style={[
@@ -47,7 +44,7 @@ export function CardGrid({
           },
         ]}
       >
-        <CardThumbnail uri={item.imageUrl} onPress={() => handlePress(item.id)} />
+        <CardThumbnail uri={item.images.small} onPress={() => handlePress(item.id)} />
       </View>
     ),
     [columnSpacing, handlePress, rowSpacing]

@@ -1,6 +1,7 @@
 import { defaultConfig } from '@tamagui/config/v5' 
 import { createTamagui } from 'tamagui'
 import { shorthands } from '@tamagui/shorthands'
+import { animations } from '@tamagui/config/v5-reanimated'
 
 export const config = createTamagui({
   ...defaultConfig,
@@ -9,6 +10,7 @@ export const config = createTamagui({
     ...defaultConfig.settings,
     onlyAllowShorthands:false
   },
+  animations: animations
 })
 
 export type Conf = typeof config

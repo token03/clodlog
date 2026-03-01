@@ -1,5 +1,6 @@
 import { Image } from 'expo-image';
-import { styled, YStack, GetProps } from 'tamagui';
+import { styled, YStack } from 'tamagui';
+import { Pressable } from 'react-native-gesture-handler'; 
 
 const placeholder = require('../../../assets/back.png');
 
@@ -18,15 +19,17 @@ interface CardThumbnailProps {
 
 export function CardThumbnail({ uri, onPress }: CardThumbnailProps) {
   return (
-    <CardWrapper onPress={onPress}>
-      <Image
-        style={{ flex: 1, width: '100%' }} 
-        source={uri}
-        placeholder={placeholder}
-        contentFit="cover"
-        transition={500}
-        recyclingKey={uri} 
-      />
-    </CardWrapper>
+    <Pressable onPress={onPress}> 
+      <CardWrapper>
+        <Image
+          style={{ flex: 1, width: '100%' }} 
+          source={uri}
+          placeholder={placeholder}
+          contentFit="cover"
+          transition={500}
+          recyclingKey={uri} 
+        />
+      </CardWrapper>
+    </Pressable>
   );
 }
