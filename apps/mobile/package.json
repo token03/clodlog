@@ -1,7 +1,7 @@
 {
   "name": "@clodlog/mobile",
   "version": "1.0.0",
-  "main": "expo-router/entry",
+  "main": "index.ts",
   "scripts": {
     "start": "expo start --go --tunnel",
     "android": "expo start --android",
@@ -44,6 +44,7 @@
     "react-native-teleport": "^1.0.2",
     "sf-symbols-typescript": "^2.2.0",
     "tamagui": "^2.0.0-rc.21",
+    "zeego": "^3.0.6",
     "zod": "^4.3.6",
     "zustand": "^5.0.11"
   },
