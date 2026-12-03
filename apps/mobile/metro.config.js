@@ -1,5 +1,4 @@
 const { getDefaultConfig } = require('expo/metro-config');
-const { withTamagui } = require('@tamagui/metro-plugin');
 const path = require('path');
 
 const projectRoot = __dirname;
@@ -14,7 +13,4 @@ config.resolver.nodeModulesPaths = [
   path.resolve(workspaceRoot, 'node_modules'),
 ];
 
-module.exports = withTamagui(config, {
-  components: ['tamagui'],
-  config: './tamagui.config.ts',
-});
+module.exports = config;

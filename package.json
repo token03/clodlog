@@ -10,11 +10,8 @@
     "@types/bun": "latest"
   },
   "scripts": {
-    "dev:api": "bun run --cwd apps/api dev",
+    "dev:cdn": "bun run apps/pipeline/static_cdn.ts",
     "dev:web": "bun run --cwd apps/web dev",
     "dev:mobile": "bun run --cwd apps/mobile start"
-  },
-  "overrides": {
-    "@sinclair/typebox": "^0.34.15"
   }
 }

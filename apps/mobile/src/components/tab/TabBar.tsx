@@ -1,116 +1,131 @@
-import { Platform } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
-import { useTabBar } from '../../contexts/TabBarContext';
 import type { ComponentType } from 'react';
-import { BookOpen, Camera, MoreHorizontal, Search } from '@tamagui/lucide-icons';
-import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import { Pressable, StyleSheet, View } from 'react-native';
+import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getTokens, getVariableValue, styled, useTheme, XStack } from 'tamagui';
+import {
+  CheckCircleIcon,
+  GridIcon,
+  HeartIcon,
+  SearchIcon,
+  type IconProps,
+} from '../../ui/Icons';
+import { LiquidGlass } from '../../ui/LiquidGlass';
+import { colors, radii } from '../../ui/theme';
 import { TabButton } from './TabButton';
 
-type TabScreenName = 'index' | 'browse' | 'scan' | 'more';
+type TabScreenName = 'index' | 'collection' | 'wishlist';
 
 type TabScreenConfig = {
   name: TabScreenName;
   title: string;
-  Icon: ComponentType<any>;
+  Icon: ComponentType<IconProps>;
 };
 
 export const TAB_SCREENS: readonly TabScreenConfig[] = [
-  { name: 'index', title: 'Index', Icon: BookOpen },
-  { name: 'browse', title: 'Browse', Icon: Search },
-  { name: 'scan', title: 'Scan', Icon: Camera },
-  { name: 'more', title: 'Settings', Icon: MoreHorizontal },
+  { name: 'index', title: 'Browse', Icon: GridIcon },
+  { name: 'collection', title: 'Owned', Icon: CheckCircleIcon },
+  { name: 'wishlist', title: 'Wishlist', Icon: HeartIcon },
 ];
 
-const FloatingBar = styled(XStack, {
-  name: 'FloatingBar',
-  pos: 'absolute',
-  l: '$5',
-  r: '$5',
-  h: '$6',
-  px: '$2',
-  ai: 'center',
-  bg: '$background',
-  br: '$10',
-});
+export interface CustomTabBarProps extends BottomTabBarProps {
+  onOpenSearch: () => void;
+}
 
-const AndroidFloatingBar = styled(FloatingBar, {
-  elevation: 8,
-});
-
-const IosFloatingBar = styled(FloatingBar, {
-  shadowColor: '$shadowColor',
-  shadowOffset: { width: 0, height: 4 },
-  shadowOpacity: 0.12,
-  shadowRadius: 12,
-});
-
-const BarContainer = Platform.OS === 'ios' ? IosFloatingBar : AndroidFloatingBar;
-
-const AnimatedBarContainer = Animated.createAnimatedComponent(BarContainer);
-
-export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
+export function TabBar({
+  state,
+  descriptors,
+  emitter,
+  navigateToTab,
+  onOpenSearch,
+}: CustomTabBarProps) {
   const insets = useSafeAreaInsets();
-  const theme = useTheme();
-  const tokens = getTokens();
-  const { tabBarOffset } = useTabBar();
-
-  const animatedStyle = useAnimatedStyle(() => {
-    return {
-      transform: [{ translateY: tabBarOffset.value }],
-    };
-  });
-
-  const activeColor = theme.accent1.val;
-  const inactiveColor = theme.color.val;
-  const iconSize = Number(getVariableValue(tokens.size.$1));
-  const minimumBottomInset = Number(getVariableValue(tokens.space.$5));
-  const bottomInset = Math.max(insets.bottom, minimumBottomInset);
+  const bottomInset = Math.max(insets.bottom + 10, 18);
 
   return (
-    <AnimatedBarContainer b={bottomInset} style={animatedStyle}>
-      {state.routes.map((route, index) => {
-        const isFocused = state.index === index;
-        const descriptor = descriptors[route.key];
-        const { options } = descriptor;
+    <View pointerEvents="box-none" style={[styles.wrapper, { bottom: bottomInset }]}>
+      <View style={styles.dockGroup}>
+        <View style={styles.dock}>
+          <LiquidGlass interactive radius={radii.pill} contentStyle={styles.row}>
+            {state.routes.map((route, index) => {
+              const isFocused = state.index === index;
+              const descriptor = descriptors[route.key];
+              if (!descriptor) return null;
+              const { options } = descriptor;
 
-        const onPress = () => {
-          const event = navigation.emit({
-            type: 'tabPress',
-            target: route.key,
-            canPreventDefault: true,
-          });
+              const onPress = () => {
+                const event = emitter.emit({
+                  type: 'tabPress',
+                  target: route.key,
+                  canPreventDefault: true,
+                });
+                if (!isFocused && !event.defaultPrevented) {
+                  navigateToTab(route.key);
+                }
+              };
 
-          if (!isFocused && !event.defaultPrevented) {
-            navigation.navigate(route.name, route.params);
-          }
-        };
+              const onLongPress = () => {
+                emitter.emit({
+                  type: 'tabLongPress',
+                  target: route.key,
+                });
+              };
 
-        const onLongPress = () => {
-          navigation.emit({
-            type: 'tabLongPress',
-            target: route.key,
-          });
-        };
-
-        return (
-          <TabButton
-            key={route.key}
-            isFocused={isFocused}
-            onPress={onPress}
-            onLongPress={onLongPress}
-            accessibilityLabel={options.tabBarAccessibilityLabel}
-            testID={options.tabBarButtonTestID}
-          >
-            {options.tabBarIcon?.({
-              focused: isFocused,
-              color: isFocused ? activeColor : inactiveColor,
-              size: iconSize,
+              return (
+                <TabButton
+                  key={route.key}
+                  isFocused={isFocused}
+                  onPress={onPress}
+                  onLongPress={onLongPress}
+                  accessibilityLabel={options.title}
+                  testID={options.tabBarButtonTestID}
+                >
+                  {options.tabBarIcon?.({
+                    focused: isFocused,
+                    color: isFocused ? colors.text : colors.textMuted,
+                    size: 19,
+                  })}
+                </TabButton>
+              );
             })}
-          </TabButton>
-        );
-      })}
-    </AnimatedBarContainer>
+          </LiquidGlass>
+        </View>
+
+        <Pressable onPress={onOpenSearch} hitSlop={8} accessibilityLabel="Search cards and sets">
+          <LiquidGlass interactive radius={radii.pill} contentStyle={styles.searchCircle}>
+            <SearchIcon color={colors.text} size={19} />
+          </LiquidGlass>
+        </Pressable>
+      </View>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  wrapper: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  dockGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  dock: {
+    width: 196,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 48,
+    paddingHorizontal: 5,
+    gap: 4,
+  },
+  searchCircle: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

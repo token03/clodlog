@@ -1,12 +1,16 @@
-import { Tabs } from 'expo-router';
+import { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { Tabs } from 'expo-router/js-tabs';
+import { SearchOverlay } from '../../components/search/SearchOverlay';
 import { TabBar, TAB_SCREENS } from '../../components/tab/TabBar';
-import { TabBarProvider } from '../../contexts/TabBarContext';
 
 export default function TabLayout() {
+  const [searchOpen, setSearchOpen] = useState(false);
+
   return (
-    <TabBarProvider>
+    <View style={styles.root}>
       <Tabs
-        tabBar={(props) => <TabBar {...props} />}
+        tabBar={(props) => <TabBar {...props} onOpenSearch={() => setSearchOpen(true)} />}
         screenOptions={{
           headerShown: false,
           tabBarShowLabel: false,
@@ -18,11 +22,21 @@ export default function TabLayout() {
             name={name}
             options={{
               title,
-              tabBarIcon: ({ color, size }) => <Icon color={color} size={size} />,
+              tabBarIcon: ({ color, size }) => (
+                <Icon color={typeof color === 'string' ? color : undefined} size={size} />
+              ),
             }}
           />
         ))}
       </Tabs>
-    </TabBarProvider>
+
+      <SearchOverlay visible={searchOpen} onClose={() => setSearchOpen(false)} />
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+});

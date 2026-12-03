@@ -1,18 +1,6 @@
 import type { ReactNode } from 'react';
-import { styled, ThemeableStack } from 'tamagui';
-
-const StyledTabButton = styled(ThemeableStack, {
-  f: 1,
-  h: '100%',
-  ai: 'center',
-  jc: 'center',
-  br: '$10',
-  pressStyle: {
-    bg: '$backgroundPress',
-    scale: 0.95,
-    opacity: 0.8,
-  },
-});
+import { Pressable, StyleSheet } from 'react-native';
+import { colors, radii } from '../../ui/theme';
 
 type TabButtonProps = {
   children: ReactNode;
@@ -32,15 +20,37 @@ export function TabButton({
   testID,
 }: TabButtonProps) {
   return (
-    <StyledTabButton
+    <Pressable
       accessibilityRole="button"
       accessibilityState={isFocused ? { selected: true } : {}}
       accessibilityLabel={accessibilityLabel}
       testID={testID}
       onPress={onPress}
       onLongPress={onLongPress}
+      style={({ pressed }) => [
+        styles.button,
+        isFocused && styles.focused,
+        pressed && styles.pressed,
+      ]}
     >
       {children}
-    </StyledTabButton>
+    </Pressable>
   );
 }
+
+const styles = StyleSheet.create({
+  button: {
+    flex: 1,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.pill,
+  },
+  focused: {
+    backgroundColor: colors.surfaceActive,
+  },
+  pressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.94 }],
+  },
+});

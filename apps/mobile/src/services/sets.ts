@@ -1,22 +1,26 @@
-import { api } from "./api";
+import type { CardSet } from '@clodlog/shared';
+import { fetchStaticJson } from './api';
 
-export const getSets = async () => {
-    const { data, error } = await api.sets.get();
-    
-    if (error) throw error;
-    return data;
+let cachedSetsPromise: Promise<CardSet[]> | null = null;
+
+async function loadAllSets(): Promise<CardSet[]> {
+  if (!cachedSetsPromise) {
+    cachedSetsPromise = fetchStaticJson<CardSet[]>('/data/sets/en.json')
+      .then((sets) => sets ?? [])
+      .catch((err) => {
+        cachedSetsPromise = null;
+        throw err;
+      });
+  }
+  return cachedSetsPromise;
 }
 
-export const getSetsBySeries = async () => {
-    const { data, error } = await api.sets.series.get();
-    
-    if (error) throw error;
-    return data;
+export async function getSetsBySeries(): Promise<Record<string, CardSet[]>> {
+  const sets = await loadAllSets();
+  const grouped: Record<string, CardSet[]> = {};
+  for (const s of sets) {
+    if (!grouped[s.series]) grouped[s.series] = [];
+    grouped[s.series]!.push(s);
+  }
+  return grouped;
 }
-
-export const getSetById = async (id: string) => {
-    const { data, error } = await api.sets({ id }).get();
-    
-    if (error) throw error;
-    return data;
-};

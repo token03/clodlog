@@ -29,6 +29,16 @@ export interface CardImage {
   large: string;
 }
 
+export interface CardAssetVariant {
+  variant: string;
+  foilType: string | null;
+  foilMask: string | null;
+  front: string;
+  thumb: string;
+  foil: string | null;
+  etch: string | null;
+}
+
 export interface Attack {
   name: string;
   cost: string[];
@@ -80,6 +90,7 @@ export interface Card {
   level?: string;
   ancientTrait?: AncientTrait;
   nationalPokedexNumbers?: number[];
+  variants?: CardAssetVariant[];
 }
 
 export interface DeckCard {

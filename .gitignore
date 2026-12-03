@@ -1,34 +1,39 @@
-# dependencies (bun install)
+# dependencies
 node_modules
 
-# output
+# build outputs
 out
 dist
 *.tgz
+.expo/
+apps/mobile/.tamagui/
 
-# code coverage
+# coverage
 coverage
 *.lcov
 
 # logs
 logs
-_.log
-report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
+*.log
+report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
-# dotenv environment variable files
+# env files
 .env
-.env.development.local
-.env.test.local
-.env.production.local
 .env.local
+.env.*.local
 
-# caches
+# caches & editors
 .eslintcache
 .cache
 *.tsbuildinfo
-
-# IntelliJ based IDEs
+*.swp
 .idea
-
-# Finder (MacOS) folder config
 .DS_Store
+
+# python pipeline
+__pycache__/
+*.py[cod]
+.venv/
+
+# generated assets, prices, search index, weights & cache (hosted on CDN / R2)
+data/

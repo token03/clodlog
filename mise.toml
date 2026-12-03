@@ -1,0 +1,33 @@
+[tools]
+bun = "1.4"
+node = "26"
+python = "3.12"
+uv = "latest"
+
+[tasks."dev:cdn"]
+description = "Run zero-logic local static file server (mirrors Cloudflare R2)"
+run = "bun run apps/pipeline/static_cdn.ts"
+
+[tasks."dev:mobile"]
+description = "Start Expo Go dev server on LAN"
+run = "bun run --cwd apps/mobile start"
+
+[tasks."dev:web"]
+description = "Run the web frontend"
+run = "bun run --cwd apps/web dev"
+
+[tasks.typecheck]
+description = "Typecheck mobile workspace"
+run = "bunx --cwd apps/mobile tsc --noEmit"
+
+[tasks."sync:data"]
+description = "Fast-forward pokemon-tcg-data submodule from upstream"
+run = "git -C pokemon-tcg-data pull --ff-only origin master"
+
+[tasks."pipeline:sync"]
+description = "Download & GPU-process card fronts, 2x foils, and etch maps"
+run = "uv run --with torch --with spandrel --with pillow --with numpy python3 apps/pipeline/sync.py"
+
+[tasks."pipeline:prices"]
+description = "Sync Pokémon singles market prices and daily history from TCGCSV"
+run = "uv run --with httpx[http2] python3 apps/pipeline/sync_prices.py"
