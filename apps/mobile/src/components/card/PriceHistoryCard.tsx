@@ -1,21 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
 import type { CardVariantPriceMap } from '../../types/catalog';
 import {
   buildPriceChartData,
+  formatPercentChange,
   formatPrice,
   PRICE_VARIANT_LABELS,
   type PriceRangeKey,
 } from '../../services/prices';
-import { colors, radii } from '../../ui/theme';
+import { colors } from '../../ui/theme';
 
 const RANGES: readonly PriceRangeKey[] = ['1M', '3M', '1Y', 'ALL'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
-const TOOLTIP_SPACE = 32;
-const PLOT_HEIGHT = 104;
-const CHART_HEIGHT = TOOLTIP_SPACE + PLOT_HEIGHT;
+const CHART_HEIGHT = 112;
 const PLOT_PAD_TOP = 10;
 const PLOT_PAD_BOTTOM = 10;
 
@@ -25,6 +24,13 @@ interface PriceHistoryCardProps {
   updated: string;
   activeKey: string;
   onSelectKey: (key: string) => void;
+  rightAccessory?: ReactNode;
+  hideTopBorder?: boolean;
+  market?: 'en' | 'jp';
+  hasEn?: boolean;
+  hasJp?: boolean;
+  marketMetaLabel?: string | null;
+  onSelectMarket?: (market: 'en' | 'jp') => void;
 }
 
 function formatAxisTick(epochMs: number, dayOffset: number, spanDays: number): string {
@@ -59,11 +65,17 @@ export function PriceHistoryCard({
   updated,
   activeKey,
   onSelectKey,
+  rightAccessory,
+  hideTopBorder = false,
+  market = 'en',
+  hasEn = true,
+  hasJp = false,
+  marketMetaLabel = null,
+  onSelectMarket,
 }: PriceHistoryCardProps) {
   const [range, setRange] = useState<PriceRangeKey>('ALL');
   const [chartWidth, setChartWidth] = useState(0);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const [tooltipWidth, setTooltipWidth] = useState(140);
 
   const variantKeys = useMemo(() => Object.keys(priceMap), [priceMap]);
   const selectedKey = priceMap[activeKey] ? activeKey : variantKeys[0];
@@ -86,14 +98,13 @@ export function PriceHistoryCard({
     const daySpan = Math.max(1, maxDay - minDay);
     const priceSpan = Math.max(1, summary.maxCents - summary.minCents);
     const flat = summary.maxCents === summary.minCents;
-    const plotTop = TOOLTIP_SPACE + PLOT_PAD_TOP;
-    const usableH = PLOT_HEIGHT - PLOT_PAD_TOP - PLOT_PAD_BOTTOM;
+    const usableH = CHART_HEIGHT - PLOT_PAD_TOP - PLOT_PAD_BOTTOM;
 
     const coords = pts.map((p) => {
       const x = ((p.day - minDay) / daySpan) * chartWidth;
       const y = flat
-        ? plotTop + usableH * 0.5
-        : plotTop + (1 - (p.cents - summary.minCents) / priceSpan) * usableH;
+        ? PLOT_PAD_TOP + usableH * 0.5
+        : PLOT_PAD_TOP + (1 - (p.cents - summary.minCents) / priceSpan) * usableH;
       return { x, y };
     });
 
@@ -141,7 +152,7 @@ export function PriceHistoryCard({
       Gesture.Pan()
         .activeOffsetX([-4, 4])
         .failOffsetY([-14, 14])
-        .onBegin((e) => {
+        .onStart((e) => {
           updateScrub(e.x);
         })
         .onUpdate((e) => {
@@ -159,41 +170,68 @@ export function PriceHistoryCard({
   const isDown = summary.deltaCents < 0;
   const hasChange = summary.points.length >= 2 && summary.deltaCents !== 0;
   const strokeColor = isDown ? colors.danger : colors.owned;
-  const sign = summary.deltaCents > 0 ? '+' : '';
 
   const scrubbedPoint =
     activeIndex !== null && geometry ? summary.points[activeIndex] ?? null : null;
   const scrubbedCoord =
     activeIndex !== null && geometry ? geometry.coords[activeIndex] ?? null : null;
 
-  const tooltipLeft = scrubbedCoord
-    ? Math.max(0, Math.min(chartWidth - tooltipWidth, scrubbedCoord.x - tooltipWidth / 2))
-    : 0;
+  const displayedPrice = formatPrice(scrubbedPoint ? scrubbedPoint.cents : summary.latestCents);
+  const subtitle = scrubbedPoint ? scrubbedPoint.label : 'Raw';
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, hideTopBorder && styles.rootNoBorder]}>
+      {hasEn && hasJp && onSelectMarket ? (
+        <View style={styles.marketRow}>
+          <View style={styles.marketTabs}>
+            {(['en', 'jp'] as const).map((m) => {
+              const active = market === m;
+              return (
+                <Pressable
+                  key={m}
+                  onPress={() => onSelectMarket(m)}
+                  hitSlop={6}
+                  style={[styles.marketTab, active && styles.marketTabActive]}
+                >
+                  <Text style={[styles.marketTabText, active && styles.marketTabTextActive]}>
+                    {m === 'en' ? 'EN' : 'JP'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {marketMetaLabel ? (
+            <Text style={styles.marketMetaLabel} numberOfLines={1}>
+              {marketMetaLabel}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+
       <View style={styles.headerRow}>
         <View style={styles.priceBlock}>
-          <Text style={styles.priceValue}>{formatPrice(summary.latestCents)}</Text>
-          <Text style={styles.variantSub}>
-            {PRICE_VARIANT_LABELS[selectedKey] ?? selectedKey} · Market
+          <View style={styles.priceLine}>
+            <Text style={styles.priceValue} numberOfLines={1} adjustsFontSizeToFit>
+              {displayedPrice}
+            </Text>
+            {!scrubbedPoint && hasChange ? (
+              <Text style={[styles.deltaText, { color: strokeColor }]}>
+                {formatPercentChange(summary.deltaPct)}
+              </Text>
+            ) : null}
+          </View>
+          <Text style={styles.variantSub} numberOfLines={1}>
+            {subtitle}
           </Text>
         </View>
-
-        {hasChange ? (
-          <View style={[styles.deltaBadge, isDown ? styles.deltaDown : styles.deltaUp]}>
-            <Text style={[styles.deltaText, { color: strokeColor }]}>
-              {sign}
-              {summary.deltaPct.toFixed(1)}%
-            </Text>
-          </View>
-        ) : null}
+        {rightAccessory ? <View style={styles.rightAccessory}>{rightAccessory}</View> : null}
       </View>
 
       {variantKeys.length > 1 ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
+          style={styles.variantRail}
           contentContainerStyle={styles.variantRow}
         >
           {variantKeys.map((key) => {
@@ -203,12 +241,12 @@ export function PriceHistoryCard({
               <Pressable
                 key={key}
                 onPress={() => onSelectKey(key)}
-                style={[styles.variantChip, active && styles.variantChipActive]}
+                style={[styles.variantTab, active && styles.variantTabActive]}
               >
-                <Text style={[styles.variantChipLabel, active && styles.variantChipLabelActive]}>
+                <Text style={[styles.variantTabLabel, active && styles.variantTabLabelActive]}>
                   {PRICE_VARIANT_LABELS[key] ?? key}
                 </Text>
-                <Text style={[styles.variantChipPrice, active && styles.variantChipLabelActive]}>
+                <Text style={[styles.variantTabPrice, active && styles.variantTabPriceActive]}>
                   {formatPrice(v.m, true)}
                 </Text>
               </Pressable>
@@ -218,7 +256,7 @@ export function PriceHistoryCard({
       ) : null}
 
       {series.h.length >= 2 ? (
-        <>
+        <View style={styles.chartSection}>
           <GestureDetector gesture={scrubGesture}>
             <View
               style={styles.chartWrap}
@@ -228,7 +266,7 @@ export function PriceHistoryCard({
                 <Svg width={chartWidth} height={CHART_HEIGHT}>
                   <Defs>
                     <LinearGradient id="priceFill" x1="0" y1="0" x2="0" y2="1">
-                      <Stop offset="0" stopColor={strokeColor} stopOpacity={0.22} />
+                      <Stop offset="0" stopColor={strokeColor} stopOpacity={0.2} />
                       <Stop offset="1" stopColor={strokeColor} stopOpacity={0} />
                     </LinearGradient>
                   </Defs>
@@ -245,30 +283,30 @@ export function PriceHistoryCard({
                     <>
                       <Line
                         x1={scrubbedCoord.x}
-                        y1={TOOLTIP_SPACE - 4}
+                        y1={0}
                         x2={scrubbedCoord.x}
                         y2={CHART_HEIGHT}
-                        stroke="rgba(255, 255, 255, 0.24)"
+                        stroke="rgba(255, 255, 255, 0.22)"
                         strokeWidth={1}
                         strokeDasharray="2 3"
                       />
                       <Circle
                         cx={scrubbedCoord.x}
                         cy={scrubbedCoord.y}
-                        r={9}
+                        r={8}
                         fill={strokeColor}
                         fillOpacity={0.22}
                       />
                       <Circle
                         cx={scrubbedCoord.x}
                         cy={scrubbedCoord.y}
-                        r={5.5}
+                        r={5}
                         fill={colors.bg}
                       />
                       <Circle
                         cx={scrubbedCoord.x}
                         cy={scrubbedCoord.y}
-                        r={4}
+                        r={3.5}
                         fill={strokeColor}
                       />
                     </>
@@ -281,17 +319,6 @@ export function PriceHistoryCard({
                     />
                   )}
                 </Svg>
-              ) : null}
-
-              {scrubbedPoint && scrubbedCoord ? (
-                <View
-                  pointerEvents="none"
-                  onLayout={(e) => setTooltipWidth(Math.round(e.nativeEvent.layout.width))}
-                  style={[styles.pinTooltip, { left: tooltipLeft }]}
-                >
-                  <Text style={styles.pinPrice}>{formatPrice(scrubbedPoint.cents)}</Text>
-                  <Text style={styles.pinDate}>{scrubbedPoint.label}</Text>
-                </View>
               ) : null}
             </View>
           </GestureDetector>
@@ -311,14 +338,14 @@ export function PriceHistoryCard({
                 <Pressable
                   key={r}
                   onPress={() => setRange(r)}
-                  style={[styles.rangeBtn, active && styles.rangeBtnActive]}
+                  style={[styles.rangeTab, active && styles.rangeTabActive]}
                 >
                   <Text style={[styles.rangeText, active && styles.rangeTextActive]}>{r}</Text>
                 </Pressable>
               );
             })}
           </View>
-        </>
+        </View>
       ) : null}
     </View>
   );
@@ -326,137 +353,155 @@ export function PriceHistoryCard({
 
 const styles = StyleSheet.create({
   root: {
-    marginTop: 8,
-    paddingVertical: 14,
+    paddingTop: 18,
+    paddingBottom: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.hairline,
-    gap: 10,
+  },
+  rootNoBorder: {
+    paddingTop: 14,
+    borderTopWidth: 0,
+  },
+  marketRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.hairline,
+  },
+  marketTabs: {
+    flexDirection: 'row',
+    gap: 20,
+  },
+  marketTab: {
+    paddingBottom: 7,
+    borderBottomWidth: 1.5,
+    borderBottomColor: 'transparent',
+  },
+  marketTabActive: {
+    borderBottomColor: colors.text,
+  },
+  marketTabText: {
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 0.6,
+    color: colors.textMuted,
+  },
+  marketTabTextActive: {
+    color: colors.text,
+  },
+  marketMetaLabel: {
+    fontSize: 11.5,
+    color: colors.textMuted,
+    paddingBottom: 7,
+    flexShrink: 1,
+    marginLeft: 12,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: 10,
   },
   priceBlock: {
-    gap: 2,
+    flex: 1,
+    gap: 3,
+  },
+  rightAccessory: {
+    flexShrink: 0,
+  },
+  priceLine: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 10,
   },
   priceValue: {
-    fontSize: 24,
+    fontSize: 26,
     fontWeight: '700',
-    letterSpacing: -0.4,
+    letterSpacing: -0.5,
     color: colors.text,
-    fontVariant: ['tabular-nums'],
+  },
+  deltaText: {
+    fontSize: 13.5,
+    fontWeight: '600',
   },
   variantSub: {
     fontSize: 12,
     color: colors.textMuted,
   },
-  deltaBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-  },
-  deltaUp: {
-    backgroundColor: 'rgba(110, 231, 183, 0.14)',
-  },
-  deltaDown: {
-    backgroundColor: 'rgba(251, 113, 133, 0.14)',
-  },
-  deltaText: {
-    fontSize: 13,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
+  variantRail: {
+    marginTop: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.hairline,
   },
   variantRow: {
-    gap: 8,
+    gap: 20,
   },
-  variantChip: {
+  variantTab: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'baseline',
     gap: 6,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: radii.pill,
-    backgroundColor: colors.chipBg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.glassBorder,
+    paddingBottom: 9,
+    borderBottomWidth: 1.5,
+    borderBottomColor: 'transparent',
   },
-  variantChipActive: {
-    backgroundColor: colors.surfaceActive,
-    borderColor: colors.glassBorderActive,
+  variantTabActive: {
+    borderBottomColor: colors.text,
   },
-  variantChipLabel: {
-    fontSize: 12,
+  variantTabLabel: {
+    fontSize: 12.5,
     fontWeight: '500',
-    color: colors.textSecondary,
+    color: colors.textMuted,
   },
-  variantChipPrice: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.textSecondary,
-    fontVariant: ['tabular-nums'],
-  },
-  variantChipLabelActive: {
+  variantTabLabelActive: {
     color: colors.text,
+    fontWeight: '600',
+  },
+  variantTabPrice: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: colors.textMuted,
+  },
+  variantTabPriceActive: {
+    color: colors.textSecondary,
+    fontWeight: '600',
+  },
+  chartSection: {
+    marginTop: 12,
   },
   chartWrap: {
     height: CHART_HEIGHT,
     width: '100%',
-    position: 'relative',
-  },
-  pinTooltip: {
-    position: 'absolute',
-    top: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(20, 25, 38, 0.92)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
-  },
-  pinPrice: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: colors.text,
-    fontVariant: ['tabular-nums'],
-  },
-  pinDate: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: colors.textSecondary,
-    fontVariant: ['tabular-nums'],
   },
   axisRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginTop: 6,
   },
   axisText: {
     fontSize: 11,
     color: colors.textMuted,
-    fontVariant: ['tabular-nums'],
   },
   rangeRow: {
     flexDirection: 'row',
-    gap: 6,
+    marginTop: 12,
   },
-  rangeBtn: {
+  rangeTab: {
     flex: 1,
     alignItems: 'center',
-    paddingVertical: 7,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    paddingVertical: 8,
+    borderBottomWidth: 1.5,
+    borderBottomColor: 'transparent',
   },
-  rangeBtnActive: {
-    backgroundColor: colors.surfaceActive,
+  rangeTabActive: {
+    borderBottomColor: colors.text,
   },
   rangeText: {
     fontSize: 12,
     fontWeight: '500',
+    letterSpacing: 0.4,
     color: colors.textMuted,
   },
   rangeTextActive: {

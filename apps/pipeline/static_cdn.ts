@@ -3,6 +3,7 @@
  * Zero-logic local static file server mirroring a Cloudflare R2 / CDN bucket.
  * Serves:
  *   /data/prices/*          -> data/prices/*
+ *   /data/scanner/*         -> data/scanner/*
  *   /data/search-index.json -> data/search-index.json
  *   /data/*                 -> pokemon-tcg-data/*
  *   /assets/*               -> data/assets/*
@@ -13,6 +14,10 @@ const REPO_ROOT = resolve(import.meta.dir, "../..");
 const CATALOG_ROOT = resolve(REPO_ROOT, "pokemon-tcg-data");
 const GENERATED_ROOT = resolve(REPO_ROOT, "data");
 const ASSETS_ROOT = resolve(REPO_ROOT, "data/assets");
+const DEV_APK_PATH = resolve(
+  REPO_ROOT,
+  "apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+);
 const PORT = Number(process.env.PORT ?? 3000);
 
 function safeResolve(root: string, rel: string): string | null {
@@ -32,10 +37,26 @@ const server = Bun.serve({
       return Response.json({ ok: true, mode: "static-cdn" });
     }
 
+    if (pathname === "/clodlog-dev.apk") {
+      const apk = Bun.file(DEV_APK_PATH);
+      if (!(await apk.exists())) return new Response("APK not built", { status: 404 });
+      return new Response(apk, {
+        headers: {
+          "content-type": "application/vnd.android.package-archive",
+          "content-disposition": 'attachment; filename="clodlog-dev.apk"',
+          "cache-control": "no-store",
+        },
+      });
+    }
+
     let filePath: string | null = null;
     let cacheControl = "public, max-age=3600";
 
-    if (pathname.startsWith("/data/prices/") || pathname === "/data/search-index.json") {
+    if (
+      pathname.startsWith("/data/prices/") ||
+      pathname.startsWith("/data/scanner/") ||
+      pathname === "/data/search-index.json"
+    ) {
       filePath = safeResolve(GENERATED_ROOT, pathname.slice("/data/".length));
       cacheControl = pathname.startsWith("/data/prices/")
         ? "public, max-age=300"

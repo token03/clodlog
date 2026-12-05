@@ -1,5 +1,5 @@
-import { CollectionScreen } from '../../screens/CollectionScreen';
+import { CollectionsScreen } from '../../screens/CollectionsScreen';
 
-export default function OwnedTab() {
-  return <CollectionScreen bucket="owned" />;
+export default function CollectionsTab() {
+  return <CollectionsScreen />;
 }

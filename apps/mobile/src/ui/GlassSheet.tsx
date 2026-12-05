@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import {
+  BackHandler,
   Keyboard,
   Pressable,
   StyleSheet,
@@ -14,6 +15,7 @@ import Animated, {
   runOnJS,
   SlideInDown,
   SlideOutDown,
+  useAnimatedKeyboard,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -25,7 +27,9 @@ import { colors, radii } from './theme';
 
 export interface GlassSheetProps {
   visible: boolean;
-  title: string;
+  title?: string;
+  /** Extra control beside the close button */
+  accessory?: ReactNode;
   onClose: () => void;
   maxHeightRatio?: number;
   children: ReactNode;
@@ -34,6 +38,7 @@ export interface GlassSheetProps {
 export function GlassSheet({
   visible,
   title,
+  accessory,
   onClose,
   maxHeightRatio = 0.74,
   children,
@@ -41,13 +46,18 @@ export function GlassSheet({
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const dragY = useSharedValue(0);
+  const keyboard = useAnimatedKeyboard();
 
   useEffect(() => {
-    if (visible) {
-      Keyboard.dismiss();
-      dragY.value = 0;
-    }
-  }, [visible, dragY]);
+    if (!visible) return;
+    Keyboard.dismiss();
+    dragY.value = 0;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [visible, dragY, onClose]);
 
   const panToDismiss = Gesture.Pan()
     .activeOffsetY([8, 999])
@@ -63,7 +73,7 @@ export function GlassSheet({
     });
 
   const dragStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: dragY.value }],
+    transform: [{ translateY: dragY.value - keyboard.height.value }],
   }));
 
   if (!visible) return null;
@@ -78,7 +88,7 @@ export function GlassSheet({
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={onClose}
-          accessibilityLabel={`Close ${title}`}
+          accessibilityLabel="Close"
         />
       </Animated.View>
 
@@ -99,13 +109,14 @@ export function GlassSheet({
               <View style={styles.handleBar} />
               <View style={styles.headerRow}>
                 <Text style={styles.title} numberOfLines={1}>
-                  {title}
+                  {title ?? ''}
                 </Text>
+                {accessory}
                 <Pressable
                   onPress={onClose}
                   hitSlop={10}
                   style={styles.closeBtn}
-                  accessibilityLabel={`Close ${title}`}
+                  accessibilityLabel="Close"
                 >
                   <CloseIcon color={colors.textSecondary} size={16} />
                 </Pressable>

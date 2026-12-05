@@ -1,6 +1,13 @@
+import { queryOptions } from '@tanstack/react-query';
 import type { CardAssetVariant } from '@clodlog/shared';
 import type { CardRecord, CardSummary } from '../types/catalog';
 import { DATA_URL, fetchStaticJson } from './api';
+import { getPrimaryPriceCents } from './prices';
+import {
+  buildIndexedCards,
+  searchIndexedCards,
+  type SearchIndexRow,
+} from './search';
 
 interface ManifestVariantEntry {
   variant: string;
@@ -17,15 +24,6 @@ interface SetManifest {
   cards: Record<string, ManifestVariantEntry[]>;
 }
 
-type SearchIndexRow = [
-  id: string,
-  name: string,
-  number: string,
-  setId: string,
-  rarity: string,
-  smallImg: string,
-];
-
 const VARIANT_ORDER: Record<string, number> = {
   std: 0,
   ph: 1,
@@ -34,14 +32,31 @@ const VARIANT_ORDER: Record<string, number> = {
 };
 
 const setRecordsCache = new Map<string, Promise<CardRecord[]>>();
-let searchIndexPromise: Promise<SearchIndexRow[]> | null = null;
+let indexedCardsPromise: Promise<ReturnType<typeof buildIndexedCards>> | null = null;
+
+export interface CardTextureUris {
+  front: string;
+  foil: string | null;
+  etch: string | null;
+}
+
+export function resolveCardTextures(
+  card: Pick<CardSummary, 'images'>,
+  variant: CardAssetVariant | undefined
+): CardTextureUris {
+  return {
+    front: resolveAssetUrl(variant?.front) ?? card.images.large,
+    foil: resolveAssetUrl(variant?.foil),
+    etch: resolveAssetUrl(variant?.etch),
+  };
+}
+
+export function assetUrl(assetPath: string): string {
+  return /^https?:\/\//.test(assetPath) ? assetPath : `${DATA_URL}${assetPath}`;
+}
 
 export function resolveAssetUrl(assetPath: string | null | undefined): string | null {
-  if (!assetPath) return null;
-  if (assetPath.startsWith('http://') || assetPath.startsWith('https://')) {
-    return assetPath;
-  }
-  return `${DATA_URL}${assetPath}`;
+  return assetPath ? assetUrl(assetPath) : null;
 }
 
 function normalizeVariants(entries?: ManifestVariantEntry[]): CardAssetVariant[] | undefined {
@@ -102,12 +117,12 @@ function toSummary(card: CardRecord): CardSummary {
   };
 }
 
-export async function getCardsBySetId(setId: string): Promise<{ data: CardSummary[] }> {
+async function getCardsBySetId(setId: string): Promise<{ data: CardSummary[] }> {
   const records = await loadSetRecords(setId);
   return { data: records.map(toSummary) };
 }
 
-export async function getCardDetail(id: string): Promise<{ data: CardRecord }> {
+async function getCardDetail(id: string): Promise<{ data: CardRecord }> {
   const dashIdx = id.indexOf('-');
   const setId = dashIdx > 0 ? id.slice(0, dashIdx) : id;
   const records = await loadSetRecords(setId);
@@ -118,53 +133,56 @@ export async function getCardDetail(id: string): Promise<{ data: CardRecord }> {
   return { data: hit };
 }
 
-async function loadSearchIndex(): Promise<SearchIndexRow[]> {
-  if (!searchIndexPromise) {
-    searchIndexPromise = fetchStaticJson<SearchIndexRow[]>('/data/search-index.json')
-      .then((rows) => rows ?? [])
+export function cardThumbUri(card: Pick<CardSummary, 'variants' | 'images'>): string {
+  return resolveAssetUrl(card.variants?.[0]?.thumb) ?? card.images.small;
+}
+
+export function setCardsQuery(setId: string) {
+  return queryOptions({
+    queryKey: ['cards', { setId }],
+    queryFn: () => getCardsBySetId(setId),
+  });
+}
+
+export function cardDetailQuery(cardId: string) {
+  return queryOptions({
+    queryKey: ['card', cardId],
+    queryFn: () => getCardDetail(cardId),
+  });
+}
+
+export function preloadSearchIndex(): Promise<ReturnType<typeof buildIndexedCards>> {
+  if (!indexedCardsPromise) {
+    indexedCardsPromise = fetchStaticJson<SearchIndexRow[]>('/data/search-index.json')
+      .then((rows) => buildIndexedCards(rows ?? []))
       .catch((err) => {
-        searchIndexPromise = null;
+        indexedCardsPromise = null;
         throw err;
       });
   }
-  return searchIndexPromise;
+  return indexedCardsPromise;
 }
 
-export async function searchCards(query: string): Promise<{ data: CardSummary[] }> {
-  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return { data: [] };
+async function searchCards(
+  query: string,
+  pricesByCard?: Record<string, Record<string, number>>
+): Promise<{ data: CardSummary[] }> {
+  if (!query.trim()) return { data: [] };
+  const indexed = await preloadSearchIndex();
+  const lookupPrice = pricesByCard
+    ? (id: string) => getPrimaryPriceCents(pricesByCard[id])
+    : undefined;
+  return { data: searchIndexedCards(indexed, query, lookupPrice, 80) };
+}
 
-  const rows = await loadSearchIndex();
-  const matches: CardSummary[] = [];
-
-  for (const row of rows) {
-    const [id, name, number, setId, rarity, smallImg] = row;
-    const hay = `${name} ${number} ${setId} ${rarity}`.toLowerCase();
-    let ok = true;
-    for (const token of tokens) {
-      if (!hay.includes(token)) {
-        ok = false;
-        break;
-      }
-    }
-    if (!ok) continue;
-
-    matches.push({
-      id,
-      name,
-      supertype: 'Pokémon',
-      subtypes: [],
-      types: [],
-      number,
-      rarity: rarity || undefined,
-      setId,
-      images: {
-        small: smallImg,
-        large: smallImg.replace('.png', '_hires.png'),
-      },
-    });
-    if (matches.length >= 60) break;
-  }
-
-  return { data: matches };
+export function cardSearchQuery(
+  query: string,
+  pricesByCard: Record<string, Record<string, number>> | undefined
+) {
+  return queryOptions({
+    queryKey: ['card-search', query, Boolean(pricesByCard)],
+    queryFn: () => searchCards(query, pricesByCard),
+    enabled: query.length > 0,
+    placeholderData: (previous) => previous,
+  });
 }

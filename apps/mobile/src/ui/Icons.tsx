@@ -120,3 +120,138 @@ export function CheckCircleIcon({
     </Svg>
   );
 }
+
+export function ScanFrameIcon({ color = '#F8FAFC', size = 19 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M4.5 8.5V6.5C4.5 5.4 5.4 4.5 6.5 4.5H8.5M15.5 4.5H17.5C18.6 4.5 19.5 5.4 19.5 6.5V8.5M19.5 15.5V17.5C19.5 18.6 18.6 19.5 17.5 19.5H15.5M8.5 19.5H6.5C5.4 19.5 4.5 18.6 4.5 17.5V15.5"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Rect x={8.5} y={7.5} width={7} height={9} rx={1.4} stroke={color} strokeWidth={1.55} />
+    </Svg>
+  );
+}
+
+export function FlashIcon({
+  color = '#F8FAFC',
+  size = 18,
+  filled = false,
+}: IconProps & { filled?: boolean }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M13.2 3.5L6.5 13H12L10.8 20.5L17.5 11H12L13.2 3.5Z"
+        stroke={color}
+        fill={filled ? color : 'none'}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function BinderIcon({
+  color = '#F8FAFC',
+  size = 18,
+  filled = false,
+}: IconProps & { filled?: boolean }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect
+        x={5.5}
+        y={3.8}
+        width={13.5}
+        height={16.4}
+        rx={2}
+        stroke={color}
+        fill={filled ? color : 'none'}
+        strokeWidth={1.7}
+      />
+      <Path
+        d="M3.8 8H7.2M3.8 12H7.2M3.8 16H7.2"
+        stroke={filled ? '#06070B' : color}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+export function PlusIcon({ color = '#F8FAFC', size = 18 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M12 5.5V18.5M5.5 12H18.5" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function TrashIcon({ color = '#F8FAFC', size = 18 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M4.8 7H19.2M9.6 7V5.2C9.6 4.6 10 4.2 10.6 4.2H13.4C14 4.2 14.4 4.6 14.4 5.2V7M6.8 7L7.6 18.6C7.7 19.4 8.3 20 9.1 20H14.9C15.7 20 16.3 19.4 16.4 18.6L17.2 7"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function GripIcon({ color = '#F8FAFC', size = 18 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M5 9H19M5 15H19" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function CardsIcon({ color = '#F8FAFC', size = 19 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x={4.6} y={6.6} width={11.4} height={14} rx={2} stroke={color} strokeWidth={1.7} />
+      <Path
+        d="M8.6 6.4V5.6C8.6 4.5 9.5 3.6 10.6 3.6H17.4C18.5 3.6 19.4 4.5 19.4 5.6V15.2C19.4 16.3 18.5 17.2 17.4 17.2H16.2"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+export function ListIcon({ color = '#F8FAFC', size = 18 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M9 6.5H19M9 12H19M9 17.5H19"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+      />
+      <Circle cx={5} cy={6.5} r={1.2} fill={color} />
+      <Circle cx={5} cy={12} r={1.2} fill={color} />
+      <Circle cx={5} cy={17.5} r={1.2} fill={color} />
+    </Svg>
+  );
+}
+
+export function PencilIcon({ color = '#F8FAFC', size = 17 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M14.6 5.4L18.6 9.4M4.5 19.5L5.3 15.6L15.7 5.2C16.5 4.4 17.7 4.4 18.5 5.2L18.8 5.5C19.6 6.3 19.6 7.5 18.8 8.3L8.4 18.7L4.5 19.5Z"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}

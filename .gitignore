@@ -7,6 +7,8 @@ dist
 *.tgz
 .expo/
 apps/mobile/.tamagui/
+apps/mobile/android/
+apps/mobile/ios/
 
 # coverage
 coverage

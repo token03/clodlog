@@ -1,8 +1,6 @@
-import { useCallback, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   SectionList,
   StyleSheet,
@@ -11,21 +9,35 @@ import {
   View,
 } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown, useAnimatedStyle } from 'react-native-reanimated';
 import type { CardSet } from '@clodlog/shared';
 import type { CardSummary } from '../types/catalog';
 import { CardGrid } from '../components/card/CardGrid';
-import { getCardsBySetId } from '../services/cards';
-import { getLatestPrices, getPrimaryPriceCents } from '../services/prices';
-import { getSetsBySeries } from '../services/sets';
+import {
+  CardSelectionProvider,
+  useSelection,
+  useSelectionActions,
+} from '../components/selection/CardSelection';
+import { useSaveActions } from '../components/collection/useSaveActions';
+import { SearchPill, searchPillText } from '../components/search/SearchPill';
+import { SelectionActions } from '../components/selection/SelectionActions';
+import { saveableCard } from '../stores/collectionStore';
+import { cardThumbUri, setCardsQuery } from '../services/cards';
+import { getPrimaryPriceCents, latestPricesQuery, setPricesQuery } from '../services/prices';
+import { fuzzyFilterCards, fuzzyFilterSets } from '../services/search';
+import { setsCatalogQuery } from '../services/sets';
 import { AmbientBackdrop } from '../ui/AmbientBackdrop';
+import { EdgeFeathers } from '../ui/EdgeFeathers';
 import { GlassSheet } from '../ui/GlassSheet';
+import { HUD_DOCK_WIDTH, HUD_GAP, HUD_SLOT, HudLayer, useHudSquish } from '../ui/HudMorph';
 import { ChevronIcon, CloseIcon, SearchIcon, SortIcon } from '../ui/Icons';
 import { GlassBackground, GlassScope, LiquidGlass } from '../ui/LiquidGlass';
+import { tabBarInset, tabBarTravel } from '../ui/TabBarVisibilityContext';
+import { useKeyboardOffset } from '../ui/useKeyboardOffset';
+import { useScrollBarVisibility } from '../ui/useScrollBarVisibility';
 import { colors, radii } from '../ui/theme';
 
 type SortKey = 'price-desc' | 'number-desc' | 'number-asc' | 'rarity-desc' | 'name-asc';
@@ -123,63 +135,56 @@ function compareCards(
 }
 
 export function CardSearchScreen() {
+  return (
+    <CardSelectionProvider>
+      <SetCards />
+    </CardSelectionProvider>
+  );
+}
+
+function SetCards() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const searchInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const { setId, setName } = useLocalSearchParams<{ setId: string; setName?: string }>();
 
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [setFilterQuery, setSetFilterQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>(DEFAULT_SORT);
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>('none');
 
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['cards', { setId }],
-    queryFn: () => getCardsBySetId(setId),
-    enabled: !!setId,
-  });
+  const { data, isLoading, error } = useQuery(setCardsQuery(setId));
+  const { data: catalog } = useQuery(setsCatalogQuery);
+  const { data: latestPrices } = useQuery(latestPricesQuery);
 
-  const { data: setsBySeries } = useQuery({
-    queryKey: ['sets'],
-    queryFn: () => getSetsBySeries(),
-  });
-
-  const { data: latestPrices } = useQuery({
-    queryKey: ['prices-latest'],
-    queryFn: () => getLatestPrices(),
-    staleTime: 1000 * 60 * 30,
-  });
+  useEffect(() => {
+    void queryClient.prefetchQuery(setPricesQuery(setId));
+  }, [queryClient, setId]);
 
   const cards = data?.data ?? [];
+  const currentSet = catalog?.byId.get(setId);
 
   const setSections = useMemo(() => {
-    if (!setsBySeries) return [];
-    const q = setFilterQuery.trim().toLowerCase();
-    return Object.keys(setsBySeries)
-      .reverse()
-      .map((series) => {
-        const items = [...(setsBySeries[series] ?? [])].reverse().filter((s) => {
-          if (!q) return true;
-          return `${s.name} ${series} ${s.id}`.toLowerCase().includes(q);
-        });
-        return { title: series, data: items };
-      })
+    if (!catalog) return [];
+    const q = setFilterQuery.trim();
+    return catalog.series
+      .map(({ title, sets }) => ({
+        title,
+        data: q ? fuzzyFilterSets(sets, q, sets.length) : sets,
+      }))
       .filter((section) => section.data.length > 0);
-  }, [setsBySeries, setFilterQuery]);
+  }, [catalog, setFilterQuery]);
 
   const hasCustomSort = sortBy !== DEFAULT_SORT;
 
   const filteredCards = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
-    const list = q
-      ? cards.filter((c) => {
-          const hay = `${c.name} ${c.number} ${c.rarity ?? ''}`.toLowerCase();
-          return hay.includes(q);
-        })
-      : cards;
-    return [...list].sort((a, b) => compareCards(a, b, sortBy, latestPrices?.cards));
+    const q = searchText.trim();
+    if (q) {
+      return fuzzyFilterCards(cards, q);
+    }
+    return [...cards].sort((a, b) => compareCards(a, b, sortBy, latestPrices?.cards));
   }, [cards, searchText, sortBy, latestPrices?.cards]);
 
   const handleSelectSet = useCallback(
@@ -188,31 +193,75 @@ export function CardSearchScreen() {
       setSetFilterQuery('');
       if (nextSet.id === setId) return;
       setSearchText('');
-      void queryClient.prefetchQuery({
-        queryKey: ['cards', { setId: nextSet.id }],
-        queryFn: () => getCardsBySetId(nextSet.id),
-      });
+      void queryClient.prefetchQuery(setCardsQuery(nextSet.id));
       router.setParams({ setId: nextSet.id, setName: nextSet.name });
     },
     [queryClient, router, setId]
   );
 
-  const openSearch = useCallback(() => {
-    setActiveSheet('none');
-    setSearchOpen(true);
-    setTimeout(() => searchInputRef.current?.focus(), 40);
+  const handleKeyboardHide = useCallback(() => {
+    searchInputRef.current?.blur();
   }, []);
 
-  const closeSearch = useCallback(() => {
-    setSearchOpen(false);
+  useKeyboardOffset(handleKeyboardHide);
+
+  const focusSearchInput = useCallback(() => {
+    searchInputRef.current?.focus();
   }, []);
 
-  const bottomInset = Math.max(insets.bottom + 10, 18);
+  const bottomInset = tabBarInset(insets.bottom);
+  const hideOffset = tabBarTravel(insets.bottom);
+  const {
+    hideProgress,
+    scrollY,
+    isHidden: isBarHidden,
+    scrollHandlers,
+    show: showScrollBar,
+    pin: pinScrollBar,
+  } = useScrollBarVisibility({ travelPx: hideOffset });
+
+  const selecting = useSelection((s) => s.active);
+  const clearSelection = useSelection((s) => s.clear);
+  const dockSquish = useHudSquish(selecting);
+  const circleSquish = useHudSquish(selecting);
+  const resolveSelected = useCallback(
+    (ids: ReadonlySet<string>) => cards.filter((card) => ids.has(card.id)).map(saveableCard),
+    [cards]
+  );
+  useSelectionActions(useSaveActions(resolveSelected));
+
+  useEffect(() => {
+    if (selecting) searchInputRef.current?.blur();
+  }, [selecting]);
+
+  useEffect(() => {
+    pinScrollBar(searchFocused || selecting || activeSheet !== 'none' ? 'visible' : null);
+  }, [activeSheet, pinScrollBar, searchFocused, selecting]);
+
+  useEffect(() => {
+    showScrollBar();
+  }, [setId, showScrollBar]);
+
+  const topBarTop = insets.top + 8;
+  const contentTop = topBarTop + HUD_SLOT + 12;
+
+  const topBarStyle = useAnimatedStyle(() => ({
+    opacity: 1 - hideProgress.value,
+    transform: [{ translateY: -hideProgress.value * contentTop }],
+  }));
+
+  const hudStyle = useAnimatedStyle(() => {
+    const h = hideProgress.value;
+    return {
+      opacity: 1 - h,
+      transform: [{ translateY: h * hideOffset }, { scale: 1 - h * 0.08 }],
+    };
+  });
 
   return (
     <GlassScope style={styles.root}>
       <GlassBackground style={styles.fill}>
-        <AmbientBackdrop />
+        <AmbientBackdrop scrollY={scrollY} />
 
         {isLoading ? (
           <View style={styles.centered}>
@@ -232,127 +281,133 @@ export function CardSearchScreen() {
             ) : null}
           </View>
         ) : (
-          <Animated.View key={setId} entering={FadeIn.duration(180)} style={styles.fill}>
+          <Animated.View
+            key={setId}
+            entering={FadeInDown.duration(220).withInitialValues({ transform: [{ translateY: 10 }] })}
+            style={styles.fill}
+          >
             <CardGrid
               cards={filteredCards}
+              getThumbUri={cardThumbUri}
               pricesByCard={latestPrices?.cards}
-              numColumns={3}
-              rowSpacing={8}
-              columnSpacing={8}
+              scrollHandlers={scrollHandlers}
               contentContainerStyle={{
                 paddingHorizontal: 10,
-                paddingTop: insets.top + 10,
+                paddingTop: contentTop,
                 paddingBottom: bottomInset + 68,
               }}
             />
           </Animated.View>
         )}
 
-        <LinearGradient
-          pointerEvents="none"
-          colors={['rgba(6, 7, 11, 0.72)', 'rgba(6, 7, 11, 0)']}
-          style={[styles.topFeather, { height: insets.top + 22 }]}
-        />
-        <LinearGradient
-          pointerEvents="none"
-          colors={['rgba(6, 7, 11, 0)', 'rgba(6, 7, 11, 0.76)']}
-          style={[styles.bottomFeather, { height: bottomInset + 68 }]}
+        <EdgeFeathers
+          topHeight={contentTop}
+          bottomHeight={bottomInset + 68}
+          hideProgress={hideProgress}
         />
       </GlassBackground>
 
-      {activeSheet === 'none' ? (
-        <KeyboardAvoidingView
-          pointerEvents="box-none"
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.bottomOverlay}
-        >
-          <View pointerEvents="box-none" style={[styles.bottomBarWrap, { paddingBottom: bottomInset }]}>
-            {searchOpen ? (
-              <View style={styles.bottomRow}>
-                <LiquidGlass radius={radii.pill} style={styles.flexPill} contentStyle={styles.searchPillInner}>
-                  <SearchIcon color={colors.textSecondary} size={16} />
-                  <TextInput
-                    ref={searchInputRef}
-                    value={searchText}
-                    onChangeText={setSearchText}
-                    placeholder={`Search ${setName ?? 'set'}`}
-                    placeholderTextColor={colors.textMuted}
-                    returnKeyType="search"
-                    autoCorrect={false}
-                    onSubmitEditing={closeSearch}
-                    style={styles.searchInput}
-                  />
-                  {searchText.length > 0 ? (
-                    <Pressable onPress={() => setSearchText('')} hitSlop={10} accessibilityLabel="Clear search">
-                      <CloseIcon color={colors.textSecondary} size={15} />
-                    </Pressable>
-                  ) : null}
-                </LiquidGlass>
+      <Animated.View
+        pointerEvents={isBarHidden ? 'none' : 'box-none'}
+        style={[styles.topBar, { top: topBarTop }, topBarStyle]}
+      >
+        <Pressable onPress={() => router.back()} hitSlop={8} accessibilityLabel="Go back">
+          <LiquidGlass interactive radius={radii.pill} contentStyle={styles.iconPill}>
+            <ChevronIcon direction="left" color={colors.text} size={19} />
+          </LiquidGlass>
+        </Pressable>
+        <Pressable onPress={focusSearchInput} style={styles.fill}>
+          <SearchPill>
+            <TextInput
+              ref={searchInputRef}
+              value={searchText}
+              onChangeText={setSearchText}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              placeholder={`Search ${currentSet?.name ?? setName ?? 'set'}`}
+              placeholderTextColor={colors.textMuted}
+              returnKeyType="search"
+              autoCorrect={false}
+              style={searchPillText.input}
+            />
+            {searchText.length > 0 ? (
+              <Pressable
+                onPress={() => {
+                  setSearchText('');
+                  focusSearchInput();
+                }}
+                hitSlop={10}
+                accessibilityLabel="Clear search"
+              >
+                <CloseIcon color={colors.textSecondary} size={15} />
+              </Pressable>
+            ) : null}
+          </SearchPill>
+        </Pressable>
+      </Animated.View>
 
-                <Pressable onPress={closeSearch} hitSlop={8} accessibilityLabel="Close search">
-                  <LiquidGlass interactive radius={radii.pill} contentStyle={styles.donePill}>
-                    <Text style={styles.doneText}>Done</Text>
-                  </LiquidGlass>
-                </Pressable>
-              </View>
-            ) : (
-              <View style={styles.bottomRow}>
-                <Pressable onPress={() => router.back()} hitSlop={8} accessibilityLabel="Go back">
-                  <LiquidGlass interactive radius={radii.pill} contentStyle={styles.iconPill}>
-                    <ChevronIcon direction="left" color={colors.text} size={19} />
-                  </LiquidGlass>
-                </Pressable>
-
-                <Pressable
-                  onPress={() => setActiveSheet('sets')}
-                  style={styles.flexPill}
-                  accessibilityLabel="Switch set"
+      <Animated.View
+        pointerEvents={isBarHidden ? 'none' : 'box-none'}
+        style={[styles.hud, { bottom: bottomInset }, hudStyle]}
+      >
+        <Animated.View style={[styles.dock, dockSquish]}>
+          <Pressable
+            onPress={() => setActiveSheet('sets')}
+            disabled={selecting}
+            accessibilityLabel={currentSet?.name ?? setName ?? 'Switch set'}
+          >
+            <LiquidGlass interactive radius={radii.pill} contentStyle={styles.dockInner}>
+              <HudLayer shown={!selecting} style={styles.setPicker}>
+                <Animated.View
+                  key={setId}
+                  entering={FadeIn.duration(260).delay(90)}
+                  style={styles.setPickerLabel}
                 >
-                  <LiquidGlass interactive radius={radii.pill} contentStyle={styles.setPickerInner}>
+                  {currentSet?.images.logo ? (
+                    <ExpoImage
+                      source={{ uri: currentSet.images.logo }}
+                      style={styles.setPickerLogo}
+                      contentFit="contain"
+                      cachePolicy="memory-disk"
+                      recyclingKey={currentSet.id}
+                    />
+                  ) : (
                     <Text numberOfLines={1} style={styles.setPickerTitle}>
-                      {searchText.trim().length > 0 ? `“${searchText.trim()}”` : setName ?? 'Select set'}
+                      {setName ?? 'Select set'}
                     </Text>
-                    <ChevronIcon direction="down" color={colors.textSecondary} size={15} />
-                  </LiquidGlass>
-                </Pressable>
+                  )}
+                </Animated.View>
+                <ChevronIcon direction="up" color={colors.textSecondary} size={14} />
+              </HudLayer>
+              <HudLayer shown={selecting} style={StyleSheet.absoluteFill}>
+                <SelectionActions style={styles.fill} />
+              </HudLayer>
+            </LiquidGlass>
+          </Pressable>
+        </Animated.View>
 
-                <Pressable onPress={openSearch} hitSlop={8} accessibilityLabel="Search cards in set">
-                  <LiquidGlass
-                    interactive
-                    active={searchText.trim().length > 0}
-                    radius={radii.pill}
-                    contentStyle={styles.iconPill}
-                  >
-                    <SearchIcon
-                      color={searchText.trim().length > 0 ? colors.text : colors.textSecondary}
-                      size={17}
-                    />
-                  </LiquidGlass>
-                </Pressable>
-
-                <Pressable
-                  onPress={() => setActiveSheet('sort')}
-                  hitSlop={8}
-                  accessibilityLabel="Sort cards"
-                >
-                  <LiquidGlass
-                    interactive
-                    active={hasCustomSort}
-                    radius={radii.pill}
-                    contentStyle={styles.iconPill}
-                  >
-                    <SortIcon
-                      color={hasCustomSort ? colors.text : colors.textSecondary}
-                      size={17}
-                    />
-                    {hasCustomSort ? <View style={styles.activeDot} /> : null}
-                  </LiquidGlass>
-                </Pressable>
-              </View>
-            )}
-          </View>
-        </KeyboardAvoidingView>
-      ) : null}
+        <Animated.View style={circleSquish}>
+          <Pressable
+            onPress={selecting ? clearSelection : () => setActiveSheet('sort')}
+            hitSlop={8}
+            accessibilityLabel={selecting ? 'Cancel selection' : 'Sort cards'}
+          >
+            <LiquidGlass
+              interactive
+              active={hasCustomSort && !selecting}
+              radius={radii.pill}
+              contentStyle={styles.iconPill}
+            >
+              <HudLayer shown={!selecting}>
+                <SortIcon color={hasCustomSort ? colors.text : colors.textSecondary} size={17} />
+              </HudLayer>
+              <HudLayer shown={selecting} style={styles.iconOverlay}>
+                <CloseIcon color={colors.text} size={16} />
+              </HudLayer>
+            </LiquidGlass>
+          </Pressable>
+        </Animated.View>
+      </Animated.View>
 
       <GlassSheet
         visible={activeSheet === 'sort'}
@@ -456,90 +511,59 @@ const styles = StyleSheet.create({
   fill: {
     flex: 1,
   },
-  topFeather: {
+  topBar: {
     position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-  },
-  bottomFeather: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-  },
-  bottomOverlay: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    justifyContent: 'flex-end',
-    zIndex: 20,
-  },
-  bottomBarWrap: {
-    paddingHorizontal: 14,
-  },
-  bottomRow: {
+    left: 14,
+    right: 14,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  iconPill: {
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  activeDot: {
+  hud: {
     position: 'absolute',
-    top: 10,
-    right: 10,
-    width: 6,
-    height: 6,
-    borderRadius: 99,
-    backgroundColor: colors.accentGlow,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: HUD_GAP,
   },
-  flexPill: {
+  dock: {
+    width: HUD_DOCK_WIDTH,
+  },
+  dockInner: {
+    height: HUD_SLOT,
+  },
+  setPicker: {
     flex: 1,
-  },
-  setPickerInner: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    height: 48,
     paddingHorizontal: 16,
     gap: 8,
+  },
+  setPickerLabel: {
+    flex: 1,
+    height: 28,
+    justifyContent: 'center',
   },
   setPickerTitle: {
-    flex: 1,
     fontSize: 15,
     fontWeight: '600',
     color: colors.text,
   },
-  searchPillInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 48,
-    paddingHorizontal: 15,
-    gap: 9,
-  },
-  searchInput: {
+  setPickerLogo: {
     flex: 1,
-    color: colors.text,
-    fontSize: 15,
-    paddingVertical: 0,
   },
-  donePill: {
-    height: 48,
-    paddingHorizontal: 16,
+  iconOverlay: {
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  doneText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.text,
+  iconPill: {
+    width: HUD_SLOT,
+    height: HUD_SLOT,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sortBody: {
     paddingTop: 6,
@@ -554,9 +578,9 @@ const styles = StyleSheet.create({
     minHeight: 38,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: radii.pill,
+    borderRadius: radii.sm,
     backgroundColor: colors.chipBg,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255, 255, 255, 0.14)',
     justifyContent: 'center',
   },
@@ -631,7 +655,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.textMuted,
     marginTop: 2,
-    fontVariant: ['tabular-nums'],
   },
   centered: {
     flex: 1,

@@ -33,12 +33,23 @@ export interface VariantPriceSeries {
 
 export type CardVariantPriceMap = Record<string, VariantPriceSeries>;
 
+export interface JpCardPriceMeta {
+  /** Japanese card number, e.g. 201/165 */
+  n: string;
+  /** Japanese set code or name, e.g. SV2a */
+  g: string;
+  /** Japanese listing title */
+  name?: string;
+}
+
 export interface SetPriceSidecar {
   setId: string;
   groupId: number;
   epoch: string;
   updated: string;
   cards: Record<string, CardVariantPriceMap>;
+  jpCards?: Record<string, CardVariantPriceMap>;
+  jpMeta?: Record<string, JpCardPriceMeta>;
 }
 
 export interface LatestPricesIndex {

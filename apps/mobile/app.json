@@ -7,15 +7,18 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#07090F"
-    },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.clodlog.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Allow Clodlog to scan cards with your camera."
+      }
     },
     "android": {
+      "package": "com.clodlog.app",
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#07090F",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -30,7 +33,40 @@
     "plugins": [
       "expo-router",
       "expo-image",
-      "expo-status-bar"
-    ]
+      "expo-status-bar",
+      [
+        "react-native-fast-tflite",
+        {
+          "enableCoreMLDelegate": true,
+          "enableAndroidGpuLibraries": true
+        }
+      ],
+      [
+        "react-native-vision-camera-ocr-plus",
+        {
+          "disableTranslate": true
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26,
+            "buildArchs": ["arm64-v8a"]
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "79b7f411-d527-489d-be74-c3e225fc4852"
+      }
+    },
+    "owner": "tokendev"
   }
 }

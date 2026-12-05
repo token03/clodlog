@@ -94,6 +94,7 @@ export interface LiquidGlassProps {
   radius?: number;
   topRadiusOnly?: boolean;
   tintColor?: string;
+  fill?: boolean;
 }
 
 const nativeIosGlassSupported = Platform.OS === 'ios' && isLiquidGlassAvailable();
@@ -114,11 +115,58 @@ const FRESNEL_ACTIVE: readonly [string, string, string, string] = [
   'rgba(255, 255, 255, 0.28)',
 ];
 const FRESNEL_SHEET: readonly [string, string, string, string] = [
-  'rgba(255, 255, 255, 0.26)',
-  'rgba(255, 255, 255, 0.10)',
-  'rgba(255, 255, 255, 0.04)',
+  'rgba(255, 255, 255, 0.34)',
   'rgba(255, 255, 255, 0.12)',
+  'rgba(255, 255, 255, 0.04)',
+  'rgba(255, 255, 255, 0.10)',
 ];
+
+const RIM_LOCATIONS = [0, 0.35, 0.7, 1] as const;
+const RIM_START = { x: 0.08, y: 0 };
+const RIM_END = { x: 0.92, y: 1 };
+
+export function GlassRim({
+  colors: rimColors = FRESNEL_BAR,
+  style,
+  children,
+}: {
+  colors?: readonly [string, string, string, string];
+  style?: StyleProp<ViewStyle>;
+  children?: ReactNode;
+}) {
+  return (
+    <LinearGradient
+      colors={rimColors}
+      locations={RIM_LOCATIONS}
+      start={RIM_START}
+      end={RIM_END}
+      style={style}
+    >
+      {children}
+    </LinearGradient>
+  );
+}
+
+/** Static glass for repeated surfaces (tiles, chips) where a live blur per instance would be too costly */
+export function GlassPanel({
+  radius,
+  style,
+  contentStyle,
+  children,
+}: {
+  radius: number;
+  style?: StyleProp<ViewStyle>;
+  contentStyle?: StyleProp<ViewStyle>;
+  children?: ReactNode;
+}) {
+  return (
+    <GlassRim style={[styles.overflowHidden, styles.rimPaddingAll, { borderRadius: radius }, style]}>
+      <View style={[styles.panelFill, { borderRadius: Math.max(radius - 1, 0) }, contentStyle]}>
+        {children}
+      </View>
+    </GlassRim>
+  );
+}
 
 function makeCornerStyle(radius: number, topRadiusOnly: boolean): ViewStyle {
   if (topRadiusOnly) {
@@ -143,6 +191,7 @@ export function LiquidGlass({
   radius = radii.lg,
   topRadiusOnly = false,
   tintColor,
+  fill = false,
 }: LiquidGlassProps) {
   const scope = useContext(GlassScopeContext);
   const insideBackground = useContext(InsideGlassBackgroundContext);
@@ -173,27 +222,25 @@ export function LiquidGlass({
           styles.overflowHidden,
           outerCorners,
           active && styles.activeBorder,
+          fill && styles.fill,
           style,
         ]}
       >
-        <View style={contentStyle}>{children}</View>
+        <View style={[fill && styles.fill, contentStyle]}>{children}</View>
       </GlassView>
     );
   }
 
   if (Platform.OS === 'ios') {
     return (
-      <LinearGradient
+      <GlassRim
         colors={fresnelColors}
-        locations={[0, 0.35, 0.7, 1]}
-        start={{ x: 0.08, y: 0 }}
-        end={{ x: 0.92, y: 1 }}
-        style={[styles.rimShell, styles.softShadow, outerCorners, rimPadding, style]}
+        style={[styles.rimShell, styles.softShadow, outerCorners, rimPadding, fill && styles.fill, style]}
       >
         <BlurView
           tint="systemThinMaterialDark"
-          intensity={isSheet ? 48 : 26}
-          style={[styles.overflowHidden, innerCorners]}
+          intensity={isSheet ? 42 : 26}
+          style={[styles.overflowHidden, innerCorners, fill && styles.fill]}
         >
           <View
             pointerEvents="none"
@@ -210,9 +257,9 @@ export function LiquidGlass({
               },
             ]}
           />
-          <View style={contentStyle}>{children}</View>
+          <View style={[fill && styles.fill, contentStyle]}>{children}</View>
         </BlurView>
-      </LinearGradient>
+      </GlassRim>
     );
   }
 
@@ -232,63 +279,59 @@ export function LiquidGlass({
           : colors.surfaceGlassBar);
 
     return (
-      <LinearGradient
+      <GlassRim
         colors={fresnelColors}
-        locations={[0, 0.35, 0.7, 1]}
-        start={{ x: 0.08, y: 0 }}
-        end={{ x: 0.92, y: 1 }}
-        style={[styles.rimShell, styles.softShadow, outerCorners, rimPadding, style]}
+        style={[styles.rimShell, styles.softShadow, outerCorners, rimPadding, fill && styles.fill, style]}
       >
         <BlurView
           key={`blur-${scope.targetVersion}`}
           blurTarget={scope.targetRef}
           blurMethod="dimezisBlurViewSdk31Plus"
-          blurReductionFactor={4}
+          blurReductionFactor={isSheet ? 8 : 4}
           tint="dark"
-          intensity={isSheet ? 30 : 18}
-          style={[styles.overflowHidden, innerCorners]}
+          intensity={isSheet ? 22 : 18}
+          style={[styles.overflowHidden, innerCorners, fill && styles.fill]}
         >
           <View
             pointerEvents="none"
             style={[StyleSheet.absoluteFill, innerCorners, { backgroundColor: glazeColor }]}
           />
-          <View style={contentStyle}>{children}</View>
+          <View style={[fill && styles.fill, contentStyle]}>{children}</View>
         </BlurView>
-      </LinearGradient>
+      </GlassRim>
     );
   }
 
   return (
-    <LinearGradient
+    <GlassRim
       colors={fresnelColors}
-      locations={[0, 0.35, 0.7, 1]}
-      start={{ x: 0.08, y: 0 }}
-      end={{ x: 0.92, y: 1 }}
-      style={[styles.rimShell, styles.softShadow, outerCorners, rimPadding, style]}
+      style={[styles.rimShell, styles.softShadow, outerCorners, rimPadding, fill && styles.fill, style]}
     >
       <View
         style={[
           styles.overflowHidden,
           innerCorners,
+          fill && styles.fill,
           {
-            backgroundColor:
-              tintColor ??
-              (active
-                ? 'rgba(36, 42, 58, 0.88)'
-                : isSheet
-                  ? colors.surfaceSheetFallback
-                  : colors.surface),
+            backgroundColor: active
+              ? 'rgba(36, 42, 58, 0.88)'
+              : isSheet
+                ? colors.surfaceSheetFallback
+                : tintColor ?? colors.surface,
           },
         ]}
       >
-        <View style={contentStyle}>{children}</View>
+        <View style={[fill && styles.fill, contentStyle]}>{children}</View>
       </View>
-    </LinearGradient>
+    </GlassRim>
   );
 }
 
 const styles = StyleSheet.create({
   scope: {
+    flex: 1,
+  },
+  fill: {
     flex: 1,
   },
   overflowHidden: {
@@ -304,6 +347,9 @@ const styles = StyleSheet.create({
     paddingTop: 1,
     paddingHorizontal: 1,
     paddingBottom: 0,
+  },
+  panelFill: {
+    backgroundColor: colors.surfaceGlassChip,
   },
   activeBorder: {
     borderWidth: StyleSheet.hairlineWidth,

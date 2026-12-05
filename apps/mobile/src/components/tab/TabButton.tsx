@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
-import { colors, radii } from '../../ui/theme';
+import Animated from 'react-native-reanimated';
+import { radii } from '../../ui/theme';
+import { usePressScale } from '../../ui/usePressScale';
 
 type TabButtonProps = {
   children: ReactNode;
@@ -19,21 +21,21 @@ export function TabButton({
   accessibilityLabel,
   testID,
 }: TabButtonProps) {
+  const press = usePressScale(0.88);
+
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={isFocused ? { selected: true } : {}}
       accessibilityLabel={accessibilityLabel}
       testID={testID}
+      onPressIn={press.onPressIn}
+      onPressOut={press.onPressOut}
       onPress={onPress}
       onLongPress={onLongPress}
-      style={({ pressed }) => [
-        styles.button,
-        isFocused && styles.focused,
-        pressed && styles.pressed,
-      ]}
+      style={styles.button}
     >
-      {children}
+      <Animated.View style={press.style}>{children}</Animated.View>
     </Pressable>
   );
 }
@@ -45,12 +47,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radii.pill,
-  },
-  focused: {
-    backgroundColor: colors.surfaceActive,
-  },
-  pressed: {
-    opacity: 0.72,
-    transform: [{ scale: 0.94 }],
   },
 });

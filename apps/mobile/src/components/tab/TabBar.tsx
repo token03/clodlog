@@ -1,19 +1,28 @@
-import type { ComponentType } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
+import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  CheckCircleIcon,
-  GridIcon,
-  HeartIcon,
-  SearchIcon,
-  type IconProps,
-} from '../../ui/Icons';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import { CardsIcon, CloseIcon, GridIcon, ScanFrameIcon, type IconProps } from '../../ui/Icons';
+import { hapticSelect } from '../../ui/haptics';
+import { HUD_DOCK_WIDTH, HUD_GAP, HUD_SLOT, HudLayer, useHudSquish } from '../../ui/HudMorph';
 import { LiquidGlass } from '../../ui/LiquidGlass';
+import { tabBarInset, tabBarTravel, useTabBarVisibility } from '../../ui/TabBarVisibilityContext';
 import { colors, radii } from '../../ui/theme';
+import { useSelection } from '../selection/CardSelection';
+import { SelectionActions } from '../selection/SelectionActions';
 import { TabButton } from './TabButton';
 
-type TabScreenName = 'index' | 'collection' | 'wishlist';
+const DOCK_PAD = 5;
+const TAB_GAP = 4;
+const PILL_SPRING = {
+  damping: 20,
+  stiffness: 290,
+  mass: 0.62,
+};
+
+type TabScreenName = 'index' | 'collection';
 
 type TabScreenConfig = {
   name: TabScreenName;
@@ -23,80 +32,132 @@ type TabScreenConfig = {
 
 export const TAB_SCREENS: readonly TabScreenConfig[] = [
   { name: 'index', title: 'Browse', Icon: GridIcon },
-  { name: 'collection', title: 'Owned', Icon: CheckCircleIcon },
-  { name: 'wishlist', title: 'Wishlist', Icon: HeartIcon },
+  { name: 'collection', title: 'Collections', Icon: CardsIcon },
 ];
 
-export interface CustomTabBarProps extends BottomTabBarProps {
-  onOpenSearch: () => void;
-}
-
-export function TabBar({
-  state,
-  descriptors,
-  emitter,
-  navigateToTab,
-  onOpenSearch,
-}: CustomTabBarProps) {
+export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
-  const bottomInset = Math.max(insets.bottom + 10, 18);
+  const router = useRouter();
+  const bottomInset = tabBarInset(insets.bottom);
+  const hideOffset = tabBarTravel(insets.bottom);
+  const tabCount = Math.max(1, state.routes.length);
+  const [rowWidth, setRowWidth] = useState(HUD_DOCK_WIDTH - 2);
+  const innerWidth = Math.max(0, rowWidth - DOCK_PAD * 2);
+  const pillWidth = (innerWidth - TAB_GAP * (tabCount - 1)) / tabCount;
+  const activeIndex = useSharedValue(state.index);
+  const { hideProgress, isHidden, show } = useTabBarVisibility();
+  const selecting = useSelection((s) => s.active);
+  const clearSelection = useSelection((s) => s.clear);
+  const dockSquish = useHudSquish(selecting);
+  const circleSquish = useHudSquish(selecting);
+
+  useEffect(() => {
+    activeIndex.value = withSpring(state.index, PILL_SPRING);
+    show();
+  }, [state.index, activeIndex, show]);
+
+  const activePillStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: activeIndex.value * (pillWidth + TAB_GAP) }],
+  }));
+
+  const dockHideStyle = useAnimatedStyle(() => {
+    const h = hideProgress.value;
+    return {
+      opacity: 1 - h,
+      transform: [{ translateY: h * hideOffset }, { scale: 1 - h * 0.08 }],
+    };
+  });
 
   return (
-    <View pointerEvents="box-none" style={[styles.wrapper, { bottom: bottomInset }]}>
+    <Animated.View
+      pointerEvents={isHidden ? 'none' : 'box-none'}
+      style={[styles.wrapper, { bottom: bottomInset }, dockHideStyle]}
+    >
       <View style={styles.dockGroup}>
-        <View style={styles.dock}>
+        <Animated.View style={[styles.dock, dockSquish]}>
           <LiquidGlass interactive radius={radii.pill} contentStyle={styles.row}>
-            {state.routes.map((route, index) => {
-              const isFocused = state.index === index;
-              const descriptor = descriptors[route.key];
-              if (!descriptor) return null;
-              const { options } = descriptor;
+            <HudLayer shown={!selecting} style={styles.fill}>
+              <View
+                style={styles.rowMeasure}
+                onLayout={(e) => {
+                  const w = e.nativeEvent.layout.width;
+                  if (w > 0 && Math.abs(w - rowWidth) > 0.5) {
+                    setRowWidth(w);
+                  }
+                }}
+              >
+                <Animated.View
+                  pointerEvents="none"
+                  style={[styles.activePill, { width: pillWidth }, activePillStyle]}
+                />
+                {state.routes.map((route, index) => {
+                  const isFocused = state.index === index;
+                  const descriptor = descriptors[route.key];
+                  if (!descriptor) return null;
+                  const { options } = descriptor;
 
-              const onPress = () => {
-                const event = emitter.emit({
-                  type: 'tabPress',
-                  target: route.key,
-                  canPreventDefault: true,
-                });
-                if (!isFocused && !event.defaultPrevented) {
-                  navigateToTab(route.key);
-                }
-              };
+                  const onPress = () => {
+                    const event = emitter.emit({
+                      type: 'tabPress',
+                      target: route.key,
+                      canPreventDefault: true,
+                    });
+                    if (!isFocused && !event.defaultPrevented) {
+                      hapticSelect();
+                      navigateToTab(route.key);
+                    }
+                  };
 
-              const onLongPress = () => {
-                emitter.emit({
-                  type: 'tabLongPress',
-                  target: route.key,
-                });
-              };
+                  const onLongPress = () => {
+                    emitter.emit({
+                      type: 'tabLongPress',
+                      target: route.key,
+                    });
+                  };
 
-              return (
-                <TabButton
-                  key={route.key}
-                  isFocused={isFocused}
-                  onPress={onPress}
-                  onLongPress={onLongPress}
-                  accessibilityLabel={options.title}
-                  testID={options.tabBarButtonTestID}
-                >
-                  {options.tabBarIcon?.({
-                    focused: isFocused,
-                    color: isFocused ? colors.text : colors.textMuted,
-                    size: 19,
-                  })}
-                </TabButton>
-              );
-            })}
+                  return (
+                    <TabButton
+                      key={route.key}
+                      isFocused={isFocused}
+                      onPress={onPress}
+                      onLongPress={onLongPress}
+                      accessibilityLabel={options.title}
+                      testID={options.tabBarButtonTestID}
+                    >
+                      {options.tabBarIcon?.({
+                        focused: isFocused,
+                        color: isFocused ? colors.text : colors.textMuted,
+                        size: 19,
+                      })}
+                    </TabButton>
+                  );
+                })}
+              </View>
+            </HudLayer>
+            <HudLayer shown={selecting} style={StyleSheet.absoluteFill}>
+              <SelectionActions style={styles.fill} />
+            </HudLayer>
           </LiquidGlass>
-        </View>
+        </Animated.View>
 
-        <Pressable onPress={onOpenSearch} hitSlop={8} accessibilityLabel="Search cards and sets">
-          <LiquidGlass interactive radius={radii.pill} contentStyle={styles.searchCircle}>
-            <SearchIcon color={colors.text} size={19} />
-          </LiquidGlass>
-        </Pressable>
+        <Animated.View style={circleSquish}>
+          <Pressable
+            onPress={selecting ? clearSelection : () => router.push('/card/scan')}
+            hitSlop={8}
+            accessibilityLabel={selecting ? 'Cancel selection' : 'Scan card with camera'}
+          >
+            <LiquidGlass interactive radius={radii.pill} contentStyle={styles.circle}>
+              <HudLayer shown={!selecting}>
+                <ScanFrameIcon color={colors.text} size={19} />
+              </HudLayer>
+              <HudLayer shown={selecting} style={styles.circleOverlay}>
+                <CloseIcon color={colors.text} size={16} />
+              </HudLayer>
+            </LiquidGlass>
+          </Pressable>
+        </Animated.View>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -110,22 +171,41 @@ const styles = StyleSheet.create({
   dockGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: HUD_GAP,
   },
   dock: {
-    width: 196,
+    width: HUD_DOCK_WIDTH,
   },
   row: {
+    height: HUD_SLOT,
+  },
+  rowMeasure: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    height: 48,
-    paddingHorizontal: 5,
-    gap: 4,
+    paddingHorizontal: DOCK_PAD,
+    gap: TAB_GAP,
   },
-  searchCircle: {
-    width: 48,
-    height: 48,
+  activePill: {
+    position: 'absolute',
+    left: DOCK_PAD,
+    top: 5,
+    height: 38,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceActive,
+  },
+  circle: {
+    width: HUD_SLOT,
+    height: HUD_SLOT,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  circleOverlay: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fill: {
+    flex: 1,
   },
 });

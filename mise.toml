@@ -1,16 +1,24 @@
 [tools]
 bun = "1.4"
+java = "temurin-17"
 node = "26"
 python = "3.12"
 uv = "latest"
 
 [tasks."dev:cdn"]
 description = "Run zero-logic local static file server (mirrors Cloudflare R2)"
-run = "bun run apps/pipeline/static_cdn.ts"
+run = "bun --watch run apps/pipeline/static_cdn.ts"
 
 [tasks."dev:mobile"]
-description = "Start Expo Go dev server on LAN"
+description = "Start Expo Dev Client server on LAN"
 run = "bun run --cwd apps/mobile start"
+
+[tasks."build:android"]
+description = "Build arm64-v8a Android dev client APK locally (no EAS credits)"
+run = """
+ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}" \
+  bash -c 'cd apps/mobile && bunx expo prebuild --platform android --no-install && cd android && ./gradlew :app:assembleDebug --max-workers=4'
+"""
 
 [tasks."dev:web"]
 description = "Run the web frontend"
@@ -28,6 +36,22 @@ run = "git -C pokemon-tcg-data pull --ff-only origin master"
 description = "Download & GPU-process card fronts, 2x foils, and etch maps"
 run = "uv run --with torch --with spandrel --with pillow --with numpy python3 apps/pipeline/sync.py"
 
+[tasks."pipeline:sync-legacy"]
+description = "Mirror remaining legacy card fronts, thumbs, and all set logos locally"
+run = "uv run --with httpx[http2] --with pillow python3 apps/pipeline/sync_legacy.py"
+
 [tasks."pipeline:prices"]
 description = "Sync Pokémon singles market prices and daily history from TCGCSV"
 run = "uv run --with httpx[http2] python3 apps/pipeline/sync_prices.py"
+
+[tasks."pipeline:jp-prices"]
+description = "Sync Japanese TCGCSV Category 85 prices and match EN <-> JP cards on GPU"
+run = "uv run --with httpx[http2] --with torch --with torchvision --with pillow --with numpy python3 apps/pipeline/sync_jp_prices.py"
+
+[tasks."pipeline:scanner"]
+description = "Distill & export on-device LiteRT MobileNetV4 card embedder and scanner index"
+run = "uv run --with torch --with torchvision --with timm --with httpx --with pillow --with numpy --with litert-torch --with ai-edge-litert python3 apps/pipeline/train_scanner.py --skip-detector"
+
+[tasks."pipeline:search-index"]
+description = "Rebuild enriched data/search-index.json for mobile fuzzy search"
+run = "python3 apps/pipeline/build_search_index.py"

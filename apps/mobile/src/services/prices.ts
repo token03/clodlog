@@ -1,3 +1,4 @@
+import { queryOptions } from '@tanstack/react-query';
 import type {
   CardVariantPriceMap,
   LatestPricesIndex,
@@ -7,6 +8,8 @@ import type {
 import { fetchStaticJson } from './api';
 
 export type PriceRangeKey = '1M' | '3M' | '1Y' | 'ALL';
+
+const PRICE_STALE_MS = 1000 * 60 * 30;
 
 const PRIMARY_VARIANT_PRIORITY = [
   'holo',
@@ -34,34 +37,20 @@ export const PRICE_VARIANT_LABELS: Record<string, string> = {
   unlimited: 'Unlimited',
 };
 
-let latestPromise: Promise<LatestPricesIndex | null> | null = null;
-const setPriceCache = new Map<string, Promise<SetPriceSidecar | null>>();
+export const latestPricesQuery = queryOptions({
+  queryKey: ['prices-latest'],
+  queryFn: () =>
+    fetchStaticJson<LatestPricesIndex>('/data/prices/en/latest.json', { optional: true }),
+  staleTime: PRICE_STALE_MS,
+});
 
-export async function getLatestPrices(): Promise<LatestPricesIndex | null> {
-  if (!latestPromise) {
-    latestPromise = fetchStaticJson<LatestPricesIndex>('/data/prices/en/latest.json', {
-      optional: true,
-    }).catch(() => {
-      latestPromise = null;
-      return null;
-    });
-  }
-  return latestPromise;
-}
-
-export async function getSetPrices(setId: string): Promise<SetPriceSidecar | null> {
-  const existing = setPriceCache.get(setId);
-  if (existing) return existing;
-
-  const task = fetchStaticJson<SetPriceSidecar>(`/data/prices/en/${setId}.json`, {
-    optional: true,
-  }).catch(() => {
-    setPriceCache.delete(setId);
-    return null;
+export function setPricesQuery(setId: string) {
+  return queryOptions({
+    queryKey: ['set-prices', setId],
+    queryFn: () =>
+      fetchStaticJson<SetPriceSidecar>(`/data/prices/en/${setId}.json`, { optional: true }),
+    staleTime: PRICE_STALE_MS,
   });
-
-  setPriceCache.set(setId, task);
-  return task;
 }
 
 /** Pick the headline market price (in cents) for grid badges, sorting, and portfolio totals */
@@ -108,10 +97,7 @@ export function formatPrice(cents: number | null | undefined, compact = false): 
   const dollars = cents / 100;
   if (compact) {
     if (dollars >= 1000) {
-      return `$${(dollars / 1000).toFixed(dollars >= 10000 ? 0 : 1)}k`;
-    }
-    if (dollars >= 100) {
-      return `$${Math.round(dollars)}`;
+      return `$${Math.round(dollars).toLocaleString('en-US')}`;
     }
     return `$${dollars.toFixed(2)}`;
   }
@@ -119,6 +105,10 @@ export function formatPrice(cents: number | null | undefined, compact = false): 
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+export function formatPercentChange(pct: number): string {
+  return `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
 }
 
 export interface ChartPoint {

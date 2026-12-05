@@ -13,4 +13,6 @@ config.resolver.nodeModulesPaths = [
   path.resolve(workspaceRoot, 'node_modules'),
 ];
 
+config.resolver.assetExts = [...(config.resolver.assetExts ?? []), 'tflite', 'bin'];
+
 module.exports = config;

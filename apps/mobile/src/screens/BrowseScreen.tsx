@@ -1,137 +1,101 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  LayoutAnimation,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, LayoutAnimation, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { CardSet } from '@clodlog/shared';
-import { getSetsBySeries } from '../services/sets';
-import { BrowseSetButton } from '../components/browse/BrowseSetButton';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { EraSection } from '../components/browse/EraSection';
+import {
+  SEARCH_PILL_HEIGHT,
+  SEARCH_PLACEHOLDER,
+  SearchPill,
+  searchPillText,
+} from '../components/search/SearchPill';
+import { preloadSearchIndex } from '../services/cards';
+import { setsCatalogQuery } from '../services/sets';
 import { AmbientBackdrop } from '../ui/AmbientBackdrop';
-import { ChevronIcon } from '../ui/Icons';
+import { EdgeFeathers } from '../ui/EdgeFeathers';
+import { tabBarInset, useTabBarVisibility } from '../ui/TabBarVisibilityContext';
 import { colors } from '../ui/theme';
 
-interface EraGroup {
-  title: string;
-  sets: CardSet[];
-}
+const DEFAULT_OPEN_ERAS = 2;
 
 export function BrowseScreen() {
   const insets = useSafeAreaInsets();
-  const [expandedEras, setExpandedEras] = useState<Record<string, boolean>>({});
-  const [initialized, setInitialized] = useState(false);
+  const router = useRouter();
+  const { hideProgress, scrollY, isHidden, scrollHandlers } = useTabBarVisibility();
+  const { data: catalog, isPending, error } = useQuery(setsCatalogQuery);
+  const [eraOverrides, setEraOverrides] = useState<Record<string, boolean>>({});
 
-  const {
-    data: setsBySeries,
-    isLoading: setsLoading,
-    error: setsError,
-  } = useQuery({
-    queryKey: ['sets'],
-    queryFn: () => getSetsBySeries(),
-  });
-
-  const groups = useMemo<EraGroup[]>(() => {
-    if (!setsBySeries) return [];
-    return Object.keys(setsBySeries)
-      .reverse()
-      .map((series) => ({
-        title: series,
-        sets: [...(setsBySeries[series] ?? [])].reverse(),
-      }))
-      .filter((g) => g.sets.length > 0);
-  }, [setsBySeries]);
-
-  // Expand the newest 2 eras by default; keep older eras neatly collapsed in accordions
-  useEffect(() => {
-    if (initialized || groups.length === 0) return;
-    const defaults: Record<string, boolean> = {};
-    for (const g of groups.slice(0, 2)) {
-      defaults[g.title] = true;
-    }
-    setExpandedEras(defaults);
-    setInitialized(true);
-  }, [groups, initialized]);
-
-  const toggleEra = useCallback((title: string) => {
+  const toggleEra = useCallback((title: string, open: boolean) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setExpandedEras((prev) => ({ ...prev, [title]: !prev[title] }));
+    setEraOverrides((prev) => ({ ...prev, [title]: open }));
   }, []);
 
-  const bottomPadding = Math.max(insets.bottom + 10, 18) + 74;
+  const searchTop = insets.top + 8;
+  const chromeTravel = searchTop + SEARCH_PILL_HEIGHT;
+  const bottomPadding = tabBarInset(insets.bottom) + 74;
+
+  const searchBarStyle = useAnimatedStyle(() => ({
+    opacity: 1 - hideProgress.value,
+    transform: [{ translateY: -hideProgress.value * chromeTravel }],
+  }));
+
+  const openSearch = useCallback(() => router.push('/search'), [router]);
+  const warmSearch = useCallback(() => void preloadSearchIndex(), []);
 
   return (
     <View style={styles.root}>
-      <AmbientBackdrop />
+      <AmbientBackdrop scrollY={scrollY} />
 
-      {setsLoading ? (
+      {isPending ? (
         <View style={styles.centered}>
           <ActivityIndicator size="small" color={colors.textSecondary} />
         </View>
-      ) : setsError ? (
+      ) : error ? (
         <View style={styles.centered}>
           <Text style={styles.emptyText}>Unable to load sets</Text>
         </View>
       ) : (
-        <ScrollView
-          style={styles.list}
-          contentContainerStyle={{
-            paddingHorizontal: 16,
-            paddingTop: insets.top + 8,
-            paddingBottom: bottomPadding,
-          }}
+        <Animated.ScrollView
+          contentContainerStyle={{ paddingTop: chromeTravel + 18, paddingBottom: bottomPadding }}
           showsVerticalScrollIndicator={false}
+          {...scrollHandlers}
         >
-          {groups.map((group) => {
-            const open = Boolean(expandedEras[group.title]);
-            return (
-              <View key={group.title} style={styles.eraBlock}>
-                <Pressable
-                  onPress={() => toggleEra(group.title)}
-                  style={({ pressed }) => [styles.eraHeader, pressed && styles.pressed]}
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: open }}
-                >
-                  <Text style={styles.eraTitle}>{group.title}</Text>
-                  <View style={styles.eraRight}>
-                    <Text style={styles.eraCount}>{group.sets.length}</Text>
-                    <ChevronIcon
-                      direction={open ? 'down' : 'right'}
-                      color={open ? colors.text : colors.textMuted}
-                      size={16}
-                    />
-                  </View>
-                </Pressable>
-
-                {open ? (
-                  <View style={styles.eraBody}>
-                    {group.sets.map((set) => (
-                      <BrowseSetButton key={set.id} set={set} />
-                    ))}
-                  </View>
-                ) : null}
-              </View>
-            );
-          })}
-        </ScrollView>
+          <View style={styles.eras}>
+            {catalog.series.map((series, index) => (
+              <EraSection
+                key={series.title}
+                series={series}
+                open={eraOverrides[series.title] ?? index < DEFAULT_OPEN_ERAS}
+                onToggle={toggleEra}
+              />
+            ))}
+          </View>
+        </Animated.ScrollView>
       )}
 
-      <LinearGradient
-        pointerEvents="none"
-        colors={['rgba(6, 7, 11, 0.72)', 'rgba(6, 7, 11, 0)']}
-        style={[styles.topFeather, { height: insets.top + 22 }]}
+      <EdgeFeathers
+        topHeight={insets.top + 22}
+        bottomHeight={bottomPadding}
+        hideProgress={hideProgress}
       />
-      <LinearGradient
-        pointerEvents="none"
-        colors={['rgba(6, 7, 11, 0)', 'rgba(6, 7, 11, 0.78)']}
-        style={[styles.bottomFeather, { height: bottomPadding }]}
-      />
+
+      <Animated.View
+        pointerEvents={isHidden ? 'none' : 'box-none'}
+        style={[styles.searchBar, { top: searchTop }, searchBarStyle]}
+      >
+        <Pressable
+          onPressIn={warmSearch}
+          onPress={openSearch}
+          accessibilityRole="search"
+          accessibilityLabel="Search cards and sets"
+        >
+          <SearchPill>
+            <Text style={searchPillText.placeholder}>{SEARCH_PLACEHOLDER}</Text>
+          </SearchPill>
+        </Pressable>
+      </Animated.View>
     </View>
   );
 }
@@ -141,55 +105,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.bg,
   },
-  list: {
-    flex: 1,
-  },
-  eraBlock: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.hairline,
-  },
-  eraHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 54,
-    paddingVertical: 14,
-  },
-  pressed: {
-    opacity: 0.7,
-  },
-  eraTitle: {
-    flex: 1,
-    fontSize: 16,
-    fontWeight: '700',
-    letterSpacing: -0.25,
-    color: colors.text,
-  },
-  eraRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  eraCount: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: colors.textMuted,
-    fontVariant: ['tabular-nums'],
-  },
-  eraBody: {
-    paddingBottom: 6,
-  },
-  topFeather: {
+  searchBar: {
     position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
+    left: 14,
+    right: 14,
   },
-  bottomFeather: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
+  eras: {
+    paddingHorizontal: 16,
   },
   centered: {
     flex: 1,
