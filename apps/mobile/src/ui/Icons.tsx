@@ -155,33 +155,6 @@ export function FlashIcon({
   );
 }
 
-export function BinderIcon({
-  color = '#F8FAFC',
-  size = 18,
-  filled = false,
-}: IconProps & { filled?: boolean }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Rect
-        x={5.5}
-        y={3.8}
-        width={13.5}
-        height={16.4}
-        rx={2}
-        stroke={color}
-        fill={filled ? color : 'none'}
-        strokeWidth={1.7}
-      />
-      <Path
-        d="M3.8 8H7.2M3.8 12H7.2M3.8 16H7.2"
-        stroke={filled ? '#06070B' : color}
-        strokeWidth={1.7}
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
-}
-
 export function PlusIcon({ color = '#F8FAFC', size = 18 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -215,13 +188,8 @@ export function GripIcon({ color = '#F8FAFC', size = 18 }: IconProps) {
 export function CardsIcon({ color = '#F8FAFC', size = 19 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Rect x={4.6} y={6.6} width={11.4} height={14} rx={2} stroke={color} strokeWidth={1.7} />
-      <Path
-        d="M8.6 6.4V5.6C8.6 4.5 9.5 3.6 10.6 3.6H17.4C18.5 3.6 19.4 4.5 19.4 5.6V15.2C19.4 16.3 18.5 17.2 17.4 17.2H16.2"
-        stroke={color}
-        strokeWidth={1.7}
-        strokeLinecap="round"
-      />
+      <Rect x={4} y={9.6} width={16} height={10.6} rx={2.2} stroke={color} strokeWidth={1.7} />
+      <Path d="M6.2 6.6H17.8M8.6 3.8H15.4" stroke={color} strokeWidth={1.7} strokeLinecap="round" />
     </Svg>
   );
 }

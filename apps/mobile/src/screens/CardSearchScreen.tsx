@@ -25,6 +25,7 @@ import { useSaveActions } from '../components/collection/useSaveActions';
 import { SearchPill, searchPillText } from '../components/search/SearchPill';
 import { SelectionActions } from '../components/selection/SelectionActions';
 import { saveableCard } from '../stores/collectionStore';
+import { DEFAULT_CARD_SORT, usePreferences, type CardSort } from '../stores/preferencesStore';
 import { cardThumbUri, setCardsQuery } from '../services/cards';
 import { getPrimaryPriceCents, latestPricesQuery, setPricesQuery } from '../services/prices';
 import { fuzzyFilterCards, fuzzyFilterSets } from '../services/search';
@@ -40,12 +41,9 @@ import { useKeyboardOffset } from '../ui/useKeyboardOffset';
 import { useScrollBarVisibility } from '../ui/useScrollBarVisibility';
 import { colors, radii } from '../ui/theme';
 
-type SortKey = 'price-desc' | 'number-desc' | 'number-asc' | 'rarity-desc' | 'name-asc';
 type ActiveSheet = 'none' | 'sort' | 'sets';
 
-const DEFAULT_SORT: SortKey = 'price-desc';
-
-const SORT_OPTIONS: readonly { id: SortKey; label: string }[] = [
+const SORT_OPTIONS: readonly { id: CardSort; label: string }[] = [
   { id: 'price-desc', label: 'Price ↓' },
   { id: 'number-desc', label: '# ↓' },
   { id: 'number-asc', label: '# ↑' },
@@ -113,7 +111,7 @@ function parseCardNumber(num: string): [number, string] {
 function compareCards(
   a: CardSummary,
   b: CardSummary,
-  sort: SortKey,
+  sort: CardSort,
   pricesByCard?: Record<string, Record<string, number>>
 ): number {
   if (sort === 'price-desc') {
@@ -152,7 +150,8 @@ function SetCards() {
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [setFilterQuery, setSetFilterQuery] = useState('');
-  const [sortBy, setSortBy] = useState<SortKey>(DEFAULT_SORT);
+  const sortBy = usePreferences((s) => s.cardSort);
+  const setSortBy = usePreferences((s) => s.setCardSort);
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>('none');
 
   const { data, isLoading, error } = useQuery(setCardsQuery(setId));
@@ -177,7 +176,7 @@ function SetCards() {
       .filter((section) => section.data.length > 0);
   }, [catalog, setFilterQuery]);
 
-  const hasCustomSort = sortBy !== DEFAULT_SORT;
+  const hasCustomSort = sortBy !== DEFAULT_CARD_SORT;
 
   const filteredCards = useMemo(() => {
     const q = searchText.trim();

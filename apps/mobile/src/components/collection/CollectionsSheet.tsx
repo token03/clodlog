@@ -13,6 +13,7 @@ import {
   isDefaultCollection,
   useCollectionStore,
   type Collection,
+  type CollectionIconName,
   type CollectionKind,
 } from '../../stores/collectionStore';
 import { GlassSheet } from '../../ui/GlassSheet';
@@ -20,11 +21,15 @@ import { hapticSelect, hapticTap } from '../../ui/haptics';
 import { formatPrice } from '../../services/prices';
 import { GripIcon, PencilIcon, TrashIcon } from '../../ui/Icons';
 import { colors, radii } from '../../ui/theme';
-import type { CollectionTotals } from './CollectionHeader';
-import { KindIcon } from './KindIcon';
+import { CollectionIcon, IconPicker } from './CollectionIcon';
 import { NewCollectionField } from './NewCollectionField';
 
 const ROW_HEIGHT = 52;
+
+export interface CollectionTotals {
+  valueCents: number;
+  count: number;
+}
 const DISARM_MS = 2400;
 const ROW_SPRING = { damping: 22, stiffness: 320, mass: 0.6 };
 
@@ -45,16 +50,24 @@ export function CollectionsSheet({
   const collections = useCollectionStore((s) => s.collections);
   const createCollection = useCollectionStore((s) => s.createCollection);
   const reorderCollections = useCollectionStore((s) => s.reorderCollections);
+  const setCollectionIcon = useCollectionStore((s) => s.setCollectionIcon);
   const [editing, setEditing] = useState(false);
+  const [iconTargetId, setIconTargetId] = useState<string | null>(null);
+  const iconTarget = editing ? collections.find((collection) => collection.id === iconTargetId) : undefined;
   const order = useSharedValue(collections.map((collection) => collection.id));
 
   useEffect(() => {
     order.value = collections.map((collection) => collection.id);
   }, [collections, order]);
 
-  const create = (name: string, kind: CollectionKind) => {
+  const create = (name: string, kind: CollectionKind, icon: CollectionIconName) => {
     hapticSelect();
-    onCreated(createCollection(name, kind));
+    onCreated(createCollection(name, kind, icon));
+  };
+
+  const pickIconFor = (collectionId: string) => {
+    hapticSelect();
+    setIconTargetId((current) => (current === collectionId ? null : collectionId));
   };
 
   const toggleEditing = () => {
@@ -86,6 +99,10 @@ export function CollectionsSheet({
                 rowCount={collections.length}
                 order={order}
                 onDrop={reorderCollections}
+                pickingIcon={collection.id === iconTarget?.id}
+                onPickIcon={
+                  isDefaultCollection(collection.id) ? undefined : () => pickIconFor(collection.id)
+                }
               />
             ))}
           </View>
@@ -100,6 +117,12 @@ export function CollectionsSheet({
             />
           ))
         )}
+        {iconTarget ? (
+          <IconPicker
+            value={iconTarget.icon}
+            onChange={(icon) => setCollectionIcon(iconTarget.id, icon)}
+          />
+        ) : null}
         <NewCollectionField onCreate={create} />
       </ScrollView>
     </GlassSheet>
@@ -124,7 +147,7 @@ function JumpRow({
       accessibilityState={{ selected: current }}
       style={({ pressed }) => [styles.jumpRow, current && styles.jumpRowCurrent, pressed && styles.pressed]}
     >
-      <KindIcon kind={collection.kind} size={15} />
+      <CollectionIcon name={collection.icon} size={15} />
       <Text numberOfLines={1} style={[styles.jumpName, current && styles.jumpNameCurrent]}>
         {collection.name}
       </Text>
@@ -140,9 +163,20 @@ interface ManagedRowProps {
   rowCount: number;
   order: SharedValue<string[]>;
   onDrop: (orderedIds: string[]) => void;
+  pickingIcon: boolean;
+  /** Absent for the default collections, whose icons are fixed */
+  onPickIcon?: () => void;
 }
 
-function ManagedRow({ collection, initialIndex, rowCount, order, onDrop }: ManagedRowProps) {
+function ManagedRow({
+  collection,
+  initialIndex,
+  rowCount,
+  order,
+  onDrop,
+  pickingIcon,
+  onPickIcon,
+}: ManagedRowProps) {
   const renameCollection = useCollectionStore((s) => s.renameCollection);
   const deleteCollection = useCollectionStore((s) => s.deleteCollection);
   const [name, setName] = useState(collection.name);
@@ -217,7 +251,15 @@ function ManagedRow({ collection, initialIndex, rowCount, order, onDrop }: Manag
           <GripIcon color={colors.textMuted} size={18} />
         </View>
       </GestureDetector>
-      <KindIcon kind={collection.kind} size={15} />
+      <Pressable
+        onPress={onPickIcon}
+        disabled={!onPickIcon}
+        hitSlop={6}
+        accessibilityLabel="Change icon"
+        style={[styles.rowIcon, pickingIcon && styles.rowIconPicking]}
+      >
+        <CollectionIcon name={collection.icon} size={15} />
+      </Pressable>
       <TextInput
         value={name}
         onChangeText={setName}
@@ -300,6 +342,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     borderRadius: radii.md,
+  },
+  rowIcon: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.pill,
+  },
+  rowIconPicking: {
+    backgroundColor: colors.surfaceActive,
   },
   grip: {
     width: 40,

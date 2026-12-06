@@ -2,7 +2,7 @@ import { queryOptions } from '@tanstack/react-query';
 import type { CardSet } from '@clodlog/shared';
 import { DATA_URL, fetchStaticJson } from './api';
 
-type SetAssetManifest = Record<string, { logo?: string; symbol?: string }>;
+type SetAssetManifest = Record<string, { logo: string; symbol: string }>;
 
 export interface SetSeries {
   title: string;
@@ -17,18 +17,14 @@ export interface SetsCatalog {
   byId: ReadonlyMap<string, CardSet>;
 }
 
-function resolveSetAsset(rel: string | undefined, fallback: string): string {
-  return rel ? `${DATA_URL}/assets/${rel}` : fallback;
-}
-
 function withLocalAssets(set: CardSet, manifest: SetAssetManifest | null): CardSet {
   const local = manifest?.[set.id];
-  if (!local) return set;
+  if (!local) throw new Error(`No logo for set ${set.id} in the set manifest`);
   return {
     ...set,
     images: {
-      symbol: resolveSetAsset(local.symbol, set.images.symbol),
-      logo: resolveSetAsset(local.logo, set.images.logo),
+      symbol: `${DATA_URL}/assets/${local.symbol}`,
+      logo: `${DATA_URL}/assets/${local.logo}`,
     },
   };
 }
@@ -36,7 +32,7 @@ function withLocalAssets(set: CardSet, manifest: SetAssetManifest | null): CardS
 async function getSetsCatalog(): Promise<SetsCatalog> {
   const [sets, manifest] = await Promise.all([
     fetchStaticJson<CardSet[]>('/data/sets/en.json'),
-    fetchStaticJson<SetAssetManifest>('/assets/_sets/manifest.json', { optional: true }),
+    fetchStaticJson<SetAssetManifest>('/assets/_sets/manifest.json'),
   ]);
 
   const all = (sets ?? [])

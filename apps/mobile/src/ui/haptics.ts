@@ -6,6 +6,11 @@ export function hapticTap(): void {
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 }
 
+export function hapticImpact(): void {
+  if (Platform.OS === 'web') return;
+  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+}
+
 export function hapticSelect(): void {
   if (Platform.OS === 'web') return;
   void Haptics.selectionAsync();

@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,40 +10,26 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
-import { BinderView } from '../components/binder/BinderView';
 import { CardGrid } from '../components/card/CardGrid';
-import {
-  CollectionHeader,
-  HEADER_HEIGHT,
-  type CollectionTotals,
-} from '../components/collection/CollectionHeader';
-import { CollectionsSheet } from '../components/collection/CollectionsSheet';
-import { KindIcon } from '../components/collection/KindIcon';
-import { NewCollectionField } from '../components/collection/NewCollectionField';
+import { cardThumbUri } from '../services/cards';
+import { CollectionHeader, HEADER_HEIGHT } from '../components/collection/CollectionHeader';
+import { CollectionsSheet, type CollectionTotals } from '../components/collection/CollectionsSheet';
+import { CollectionIcon } from '../components/collection/CollectionIcon';
 import { useSaveActions } from '../components/collection/useSaveActions';
 import { useSelection, useSelectionActions } from '../components/selection/CardSelection';
-import { getPrimaryPriceCents, latestPricesQuery } from '../services/prices';
-import {
-  useCollectionStore,
-  type Collection,
-  type CollectionKind,
-  type SaveableCard,
-} from '../stores/collectionStore';
+import { formatPrice, getPrimaryPriceCents, latestPricesQuery } from '../services/prices';
+import { useCollectionStore, type Collection, type SaveableCard } from '../stores/collectionStore';
 import { AmbientBackdrop } from '../ui/AmbientBackdrop';
 import { EdgeFeathers } from '../ui/EdgeFeathers';
-import { GlassSheet } from '../ui/GlassSheet';
 import { hapticSelect } from '../ui/haptics';
 import { usePresentSheet } from '../ui/SheetHost';
 import { tabBarInset, useTabBarVisibility } from '../ui/TabBarVisibilityContext';
 import type { ScrollBarHandlers } from '../ui/useScrollBarVisibility';
 import { colors } from '../ui/theme';
 
-const SHEET_SETTLE_MS = 280;
-
-const thumbUri = (card: SaveableCard) => card.imageUri;
 const collectionKey = (collection: Collection) => collection.id;
 
-/** Every collection side by side: swipe between them, titles and totals float above */
+/** Every collection side by side: swipe between them under a slim title rail */
 export function CollectionsScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -51,7 +37,6 @@ export function CollectionsScreen() {
   const { data: latestPrices } = useQuery(latestPricesQuery);
   const collections = useCollectionStore((s) => s.collections);
   const cardsById = useCollectionStore((s) => s.cards);
-  const setCollectionView = useCollectionStore((s) => s.setCollectionView);
   const presentSheet = usePresentSheet();
   const selecting = useSelection((s) => s.active);
   const clearSelection = useSelection((s) => s.clear);
@@ -151,24 +136,8 @@ export function CollectionsScreen() {
       />
     ));
 
-  const create = () =>
-    presentSheet((close) => (
-      <NewCollectionSheet
-        onCreated={(id) => {
-          close();
-          setFocusId(id);
-        }}
-        onClose={close}
-      />
-    ));
-
-  const toggleView = () => {
-    hapticSelect();
-    setCollectionView(current.id, current.view === 'grid' ? 'binder' : 'grid');
-  };
-
-  const barTop = insets.top + 4;
-  const contentTop = barTop + HEADER_HEIGHT + 12;
+  const barTop = insets.top + 8;
+  const contentTop = barTop + HEADER_HEIGHT + 14;
   const dockInset = tabBarInset(insets.bottom);
   const bottomPadding = dockInset + 74;
 
@@ -182,6 +151,7 @@ export function CollectionsScreen() {
       <CollectionPage
         collection={item}
         cardsById={cardsById}
+        totals={totals[item.id]!}
         pricesByCard={latestPrices?.cards}
         scrollHandlers={scrollHandlers}
         width={width}
@@ -190,7 +160,7 @@ export function CollectionsScreen() {
         bottomPadding={bottomPadding}
       />
     ),
-    [bottomPadding, cardsById, contentTop, latestPrices?.cards, pageHeight, scrollHandlers, width]
+    [bottomPadding, cardsById, contentTop, latestPrices?.cards, pageHeight, scrollHandlers, totals, width]
   );
 
   return (
@@ -203,10 +173,9 @@ export function CollectionsScreen() {
         keyExtractor={collectionKey}
         renderItem={renderPage}
         horizontal
-        snapToInterval={width}
-        decelerationRate="fast"
-        disableIntervalMomentum
-        scrollEnabled={!selecting && (current.view === 'grid' || current.cardIds.length === 0)}
+        pagingEnabled
+        removeClippedSubviews={false}
+        scrollEnabled={!selecting}
         showsHorizontalScrollIndicator={false}
         overScrollMode="never"
         onLayout={(e) => setPageHeight(e.nativeEvent.layout.height)}
@@ -230,13 +199,10 @@ export function CollectionsScreen() {
       >
         <CollectionHeader
           collections={collections}
-          totals={totals}
           position={position}
           currentIndex={currentIndex}
           onSelect={goTo}
           onOpenList={openList}
-          onCreate={create}
-          onToggleView={toggleView}
         />
       </Animated.View>
     </View>
@@ -246,6 +212,7 @@ export function CollectionsScreen() {
 interface CollectionPageProps {
   collection: Collection;
   cardsById: Record<string, SaveableCard>;
+  totals: CollectionTotals;
   pricesByCard?: Record<string, Record<string, number>>;
   scrollHandlers: ScrollBarHandlers;
   width: number;
@@ -257,6 +224,7 @@ interface CollectionPageProps {
 const CollectionPage = memo(function CollectionPage({
   collection,
   cardsById,
+  totals,
   pricesByCard,
   scrollHandlers,
   width,
@@ -264,24 +232,15 @@ const CollectionPage = memo(function CollectionPage({
   contentTop,
   bottomPadding,
 }: CollectionPageProps) {
-  const cards = useMemo(
-    () => collection.cardIds.flatMap((id) => cardsById[id] ?? []),
+  const newestFirst = useMemo(
+    () => collection.cardIds.flatMap((id) => cardsById[id] ?? []).reverse(),
     [cardsById, collection.cardIds]
   );
-  const newestFirst = useMemo(() => [...cards].reverse(), [cards]);
 
-  if (cards.length === 0) {
+  if (newestFirst.length === 0) {
     return (
       <View style={[styles.empty, { width, height }]}>
-        <KindIcon kind={collection.kind} size={30} tinted={false} color="rgba(255, 255, 255, 0.14)" />
-      </View>
-    );
-  }
-
-  if (collection.view === 'binder') {
-    return (
-      <View style={{ width, height, paddingTop: contentTop, paddingBottom: bottomPadding }}>
-        <BinderView cards={cards} />
+        <CollectionIcon name={collection.icon} size={30} color="rgba(255, 255, 255, 0.14)" />
       </View>
     );
   }
@@ -290,9 +249,10 @@ const CollectionPage = memo(function CollectionPage({
     <View style={{ width, height }}>
       <CardGrid
         cards={newestFirst}
-        getThumbUri={thumbUri}
+        getThumbUri={cardThumbUri}
         pricesByCard={pricesByCard}
         scrollHandlers={scrollHandlers}
+        header={<Summary totals={totals} />}
         showSaved={false}
         contentContainerStyle={{
           paddingHorizontal: 12,
@@ -304,30 +264,14 @@ const CollectionPage = memo(function CollectionPage({
   );
 });
 
-function NewCollectionSheet({
-  onCreated,
-  onClose,
-}: {
-  onCreated: (collectionId: string) => void;
-  onClose: () => void;
-}) {
-  const createCollection = useCollectionStore((s) => s.createCollection);
-  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
-
-  useEffect(() => {
-    const timer = setTimeout(() => inputRef.current?.focus(), SHEET_SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, []);
-
-  const create = (name: string, kind: CollectionKind) => {
-    hapticSelect();
-    onCreated(createCollection(name, kind));
-  };
-
+function Summary({ totals }: { totals: CollectionTotals }): ReactElement {
   return (
-    <GlassSheet visible onClose={onClose}>
-      <NewCollectionField ref={inputRef} onCreate={create} />
-    </GlassSheet>
+    <View style={styles.summary}>
+      <Text style={styles.value}>
+        {totals.valueCents > 0 ? formatPrice(totals.valueCents) : totals.count}
+      </Text>
+      {totals.valueCents > 0 ? <Text style={styles.count}>{totals.count}</Text> : null}
+    </View>
   );
 }
 
@@ -340,6 +284,24 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 14,
     right: 14,
+  },
+  summary: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+    paddingHorizontal: 6,
+    paddingBottom: 14,
+  },
+  value: {
+    fontSize: 30,
+    fontWeight: '700',
+    letterSpacing: -0.5,
+    color: colors.text,
+  },
+  count: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.textMuted,
   },
   empty: {
     alignItems: 'center',

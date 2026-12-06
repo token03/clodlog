@@ -24,11 +24,6 @@ export interface CardSet {
 
 export type CardSupertype = "Pokémon" | "Trainer" | "Energy";
 
-export interface CardImage {
-  small: string;
-  large: string;
-}
-
 export interface CardAssetVariant {
   variant: string;
   foilType: string | null;
@@ -69,7 +64,6 @@ export interface Card {
   supertype: CardSupertype;
   number: string;
   legalities: Legalities;
-  images: CardImage;
 
   subtypes?: string[];
   rarity?: string;

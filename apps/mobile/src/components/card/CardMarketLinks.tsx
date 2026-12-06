@@ -1,4 +1,3 @@
-import { useMemo } from 'react';
 import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import {
   buildCardExternalLinks,
@@ -18,17 +17,8 @@ function renderBrandLogo(id: CardLinkTarget['id']) {
   }
 }
 
-export function CardMarketLinks({
-  name,
-  number,
-  setName,
-  tcgplayerProductId,
-  market = 'en',
-}: CardLinkInput) {
-  const links = useMemo(
-    () => buildCardExternalLinks({ name, number, setName, tcgplayerProductId, market }),
-    [name, number, setName, tcgplayerProductId, market]
-  );
+export function CardMarketLinks({ target }: { target: CardLinkInput }) {
+  const links = buildCardExternalLinks(target);
 
   const handleOpen = (url: string) => {
     Linking.openURL(url).catch((err) => {

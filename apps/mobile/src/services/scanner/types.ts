@@ -1,6 +1,6 @@
 import type { TfliteModel } from 'react-native-fast-tflite';
 
-export const SCANNER_ASSET_VERSION = 'v13b-mnv4-fp16';
+export const SCANNER_ASSET_VERSION = 'v13c-mnv4-fp32';
 
 export const DET_W = 288;
 export const DET_H = 384;

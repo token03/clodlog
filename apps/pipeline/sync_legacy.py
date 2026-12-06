@@ -2,13 +2,14 @@
 """
 Resumable legacy card & set-logo mirror for Clodlog.
 
-Eliminates hotlinking to images.pokemontcg.io by:
+Eliminates hotlinking to images.pokemontcg.io and images.scrydex.com by:
   1. Downloading all 177 set logos and symbols -> data/assets/_sets/<setId>_{logo,symbol}.webp
      and writing data/assets/_sets/manifest.json.
   2. Downloading any card across all 177 sets in pokemon-tcg-data/cards/en/*.json whose
      std front/thumb is not yet in data/assets/<setId>/manifest.json, encoding crisp WebP
      fronts (up to 733x1024) + thumbs (260px wide), and merging cleanly into each set's
-     manifest.json without touching existing Malie foil/etch entries.
+     manifest.json without touching existing Malie foil/etch entries. Cards whose catalog
+     image URLs are dead fall back to Scrydex, which hosts every card by id.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ SETS_ASSET_DIR = ASSETS_DIR / "_sets"
 FRONT_MAX_W = 733
 FRONT_MAX_H = 1024
 THUMB_W = 260
+SCRYDEX_BASE = "https://images.scrydex.com/pokemon"
 
 
 def make_client(max_conn: int) -> httpx.Client:
@@ -266,11 +268,11 @@ def sync_missing_cards(client: httpx.Client, sets: list[dict[str, Any]], workers
             nonlocal set_ok, set_fail
             cid = c["id"]
             imgs = c.get("images") or {}
-            url_large = imgs.get("large")
-            url_small = imgs.get("small")
-            raw = fetch_bytes(client, url_large) if url_large else None
-            if not raw and url_small:
-                raw = fetch_bytes(client, url_small)
+            candidates = [imgs.get("large"), imgs.get("small"), f"{SCRYDEX_BASE}/{cid}/large"]
+            raw = None
+            for url in candidates:
+                if url and not raw:
+                    raw = fetch_bytes(client, url)
             front_rel = f"{sid}/front/{cid}_std.webp"
             thumb_rel = f"{sid}/thumb/{cid}_std.webp"
             ok = bool(raw) and encode_card_pair(raw, ASSETS_DIR / front_rel, ASSETS_DIR / thumb_rel)

@@ -11,8 +11,7 @@ export type SearchIndexRow = [
   ptcgoCode: string,
   rarity: string,
   artist: string,
-  smallImg: string,
-  localThumb?: string,
+  thumb: string,
 ];
 
 interface IndexedCard {
@@ -377,7 +376,7 @@ export function searchIndexedCards(
 
   const top = scored.slice(0, limit);
   return top.map(({ entry }) => {
-    const [id, name, number, , setId, , , rarity, , smallImg, localThumb] = entry.row;
+    const [id, name, number, , setId, , , rarity, , thumb] = entry.row;
     return {
       id,
       name,
@@ -387,23 +386,7 @@ export function searchIndexedCards(
       number,
       rarity: rarity || undefined,
       setId,
-      images: {
-        small: smallImg,
-        large: smallImg.replace('.png', '_hires.png'),
-      },
-      variants: localThumb
-        ? [
-            {
-              variant: 'std',
-              foilType: null,
-              foilMask: null,
-              front: smallImg.replace('.png', '_hires.png'),
-              thumb: localThumb,
-              foil: null,
-              etch: null,
-            },
-          ]
-        : undefined,
+      thumb,
     };
   });
 }

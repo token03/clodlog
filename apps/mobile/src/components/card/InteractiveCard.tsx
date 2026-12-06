@@ -97,9 +97,9 @@ export function InteractiveCard({
   const cardRect = useMemo(() => rect(0, 0, width, height), [width, height]);
   const effect = useMemo(() => (effectsReady ? getHoloRuntimeEffect() : null), [effectsReady]);
 
-  const frontImage = useSkiaImage(frontSource);
-  const foilImage = useSkiaImage(foilSource);
-  const etchImage = useSkiaImage(etchSource);
+  const frontImage = useSkiaImage(effectsReady ? frontSource : null);
+  const foilImage = useSkiaImage(effectsReady ? foilSource : null);
+  const etchImage = useSkiaImage(effectsReady ? etchSource : null);
 
   const [textures, setTextures] = useState<ResolvedTextures>({
     front: frontImage,

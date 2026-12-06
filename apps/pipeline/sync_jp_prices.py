@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-TCGCSV Category 85 (Pokémon Japan) price sync + RTX GPU EN <-> JP artwork matcher.
+TCGCSV Category 85 (Pokémon Japan) price sync + EN <-> JP artwork matcher.
 
 Stages:
   1. Fetch all Category 85 groups, products, and live market prices from TCGCSV.
   2. Download compact 200w thumbnails for priced Japanese single cards into data/cache/jp_thumbs/.
-  3. Compute multi-crop artwork embeddings on CUDA (ConvNeXt-Small FP16) for all local
-     English cards and all Japanese single cards, then map each English card to its
-     Japanese counterpart using name-guided + global high-threshold visual matching.
+  3. Embed all local English cards and all Japanese single cards with the app's card-scanner
+     model (data/scanner/embedder.tflite, CPU), then map each English card to its Japanese
+     counterpart using name-guided + global high-threshold visual matching.
   4. Optionally backfill recent/weekly Category 85 daily price history from TCGCSV archives
      and merge matched Japanese prices directly into data/prices/en/<setId>.json under
      "jpCards" and "jpMeta" (zero extra mobile network requests).
@@ -19,6 +19,7 @@ import argparse
 import concurrent.futures
 import datetime as dt
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -43,6 +44,7 @@ PRICES_EN_DIR = REPO_ROOT / "data" / "prices" / "en"
 PRICES_JP_DIR = REPO_ROOT / "data" / "prices" / "jp"
 JP_CACHE_DIR = REPO_ROOT / "data" / "cache" / "jp_thumbs"
 JP_CATALOG_CACHE = REPO_ROOT / "data" / "cache" / "jp_catalog.json"
+SCANNER_EMBEDDER = REPO_ROOT / "data" / "scanner" / "embedder.tflite"
 
 SUBTYPE_MAP: dict[str, str] = {
     "Normal": "normal",
@@ -87,6 +89,42 @@ def detect_jp_variant_key(product_name: str, sub_type: str) -> str:
     if "mirror" in low or "reverse" in low:
         return "reverse"
     return SUBTYPE_MAP.get(sub_type, sub_type.lower().replace(" ", "") or "normal")
+
+
+# Same-name printings often share artwork (a rainbow and a gold of one full art), so the
+# print treatment, read from each side's rarity name, tells them apart where art can't.
+# Gallery cards (TG/GG numbers) keep generic EN rarities but are Character Rares in Japan.
+EN_TREATMENTS: dict[str, str] = {
+    "Rare Rainbow": "rainbow",
+    "Rare Secret": "gold",
+    "Hyper Rare": "gold",
+    "Mega Hyper Rare": "gold",
+    "Rare Ultra": "full-art",
+    "Ultra Rare": "full-art",
+    "Illustration Rare": "illustration",
+    "Special Illustration Rare": "special-illustration",
+}
+JP_TREATMENTS: dict[str, str] = {
+    "Hyper Rare": "rainbow",
+    "Ultra Rare": "gold",
+    "Mega Ultra Rare": "gold",
+    "Super Rare": "full-art",
+    "Art Rare": "illustration",
+    "Special Art Rare": "special-illustration",
+}
+GALLERY_NUMBER = re.compile(r"^(TG|GG)\d")
+
+# Scanner-embedder similarity thresholds, calibrated on 1,629 rarity-confirmed EN <-> JP pairs:
+# the right card scores 0.94 at the median (0.75 at p5), the best wrong one 0.49
+NAME_MATCH_SURE_SIM = 0.88
+NAME_MATCH_MIN_SIM = 0.80
+NAME_MATCH_MIN_MARGIN = 0.05
+SOLE_CANDIDATE_MIN_SIM = 0.70
+# Name, HP, era and treatment already single out the card; its art only has to agree
+TREATMENT_CONFIRMED_MIN_SIM = 0.60
+GLOBAL_MATCH_SURE_SIM = 0.92
+GLOBAL_MATCH_MIN_SIM = 0.88
+GLOBAL_MATCH_MIN_MARGIN = 0.04
 
 
 def make_client(max_conn: int = 24) -> httpx.Client:
@@ -328,6 +366,7 @@ def load_english_cards() -> list[dict[str, Any]]:
                     "setId": sid,
                     "releaseYear": rel_year,
                     "name": c.get("name", ""),
+                    "number": c.get("number", ""),
                     "titleNorm": norm_card_title(c.get("name", "")),
                     "supertype": c.get("supertype", ""),
                     "rarity": c.get("rarity", ""),
@@ -338,91 +377,50 @@ def load_english_cards() -> list[dict[str, Any]]:
     return en_cards
 
 
-def compute_gpu_embeddings(image_paths: list[str], batch_size: int = 192) -> Any:
+def compute_card_embeddings(image_paths: list[str]) -> tuple[Any, Any]:
     """
-    Compute multi-crop L2-normalized artwork embeddings on CUDA FP16 using ConvNeXt-Small.
-    Combines central illustration crop (text-free) + inner full-art crop so both standard
-    framed cards and Full-Art/SIR cards match accurately across EN and JP printings.
+    L2-normalized embeddings from the app's card-scanner model, which tells printings of one
+    artwork apart far better than a generic image model. Unreadable images are flagged invalid.
     """
     import numpy as np
-    import torch
-    import torch.nn.functional as F
+    from ai_edge_litert.interpreter import Interpreter
     from PIL import Image
-    from torch.utils.data import DataLoader, Dataset
-    from torchvision import models
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"[embed] loading ConvNeXt-Small on {device} for {len(image_paths):,} images...", flush=True)
+    interpreter = Interpreter(model_path=str(SCANNER_EMBEDDER), num_threads=os.cpu_count())
+    interpreter.allocate_tensors()
+    inp = interpreter.get_input_details()[0]
+    out = interpreter.get_output_details()[0]
+    _, height, width, _ = inp["shape"]
 
-    weights = models.ConvNeXt_Small_Weights.DEFAULT
-    backbone = models.convnext_small(weights=weights)
-    backbone.classifier = torch.nn.Sequential(backbone.classifier[0], backbone.classifier[1])
-    backbone = backbone.to(device).eval()
+    def load(path: str) -> Any:
+        try:
+            with Image.open(path) as im:
+                rgb = im.convert("RGB").resize((int(width), int(height)), Image.Resampling.BILINEAR)
+                return np.asarray(rgb, dtype=np.float32) / 255.0
+        except OSError:
+            return None
 
-    mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
-    std = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
-
-    class DualCropDataset(Dataset):
-        def __init__(self, paths: list[str]):
-            self.paths = paths
-
-        def __len__(self) -> int:
-            return len(self.paths)
-
-        def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor, int]:
-            p = self.paths[idx]
-            try:
-                with Image.open(p) as im:
-                    rgb = im.convert("RGB")
-                    w, h = rgb.size
-                    # Crop 1: standard art window (excludes header text, attacks, borders)
-                    art = rgb.crop((int(w * 0.08), int(h * 0.12), int(w * 0.92), int(h * 0.54)))
-                    art = art.resize((160, 112), Image.Resampling.BILINEAR)
-                    # Crop 2: full-art interior (captures SIR / IR / Full Art composition)
-                    full = rgb.crop((int(w * 0.06), int(h * 0.10), int(w * 0.94), int(h * 0.86)))
-                    full = full.resize((160, 192), Image.Resampling.BILINEAR)
-                    t_art = torch.from_numpy(np.array(art, dtype=np.uint8)).permute(2, 0, 1)
-                    t_full = torch.from_numpy(np.array(full, dtype=np.uint8)).permute(2, 0, 1)
-                    return t_art, t_full, 1
-            except Exception:
-                return torch.zeros((3, 112, 160), dtype=torch.uint8), torch.zeros((3, 192, 160), dtype=torch.uint8), 0
-
-    ds = DualCropDataset(image_paths)
-    loader = DataLoader(ds, batch_size=batch_size, shuffle=False, num_workers=8, pin_memory=True)
-
-    art_out = np.zeros((len(image_paths), 768), dtype=np.float32)
-    full_out = np.zeros((len(image_paths), 768), dtype=np.float32)
-    valid_out = np.zeros(len(image_paths), dtype=np.bool_)
-
+    embeddings = np.zeros((len(image_paths), int(out["shape"][-1])), dtype=np.float32)
+    valid = np.zeros(len(image_paths), dtype=np.bool_)
+    print(f"[embed] scanner embedder on {len(image_paths):,} images...", flush=True)
     t0 = time.perf_counter()
-    offset = 0
-    with torch.inference_mode(), torch.amp.autocast(device_type=device.type, enabled=device.type == "cuda"):
-        for b_art, b_full, b_ok in loader:
-            n = b_art.shape[0]
-            x_art = (b_art.to(device, non_blocking=True).float() / 255.0 - mean) / std
-            x_full = (b_full.to(device, non_blocking=True).float() / 255.0 - mean) / std
-
-            f_art = F.normalize(backbone(x_art).float(), dim=-1)
-            f_full = F.normalize(backbone(x_full).float(), dim=-1)
-
-            art_out[offset : offset + n] = f_art.cpu().numpy()
-            full_out[offset : offset + n] = f_full.cpu().numpy()
-            valid_out[offset : offset + n] = b_ok.numpy().astype(bool)
-            offset += n
-
-    # Combine normalized art-window + full-interior embeddings
-    combined = np.concatenate([art_out * 0.65, full_out * 0.35], axis=1)
-    norms = np.linalg.norm(combined, axis=1, keepdims=True)
-    combined = combined / np.maximum(norms, 1e-8)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        for i, pixels in enumerate(pool.map(load, image_paths)):
+            if pixels is None:
+                continue
+            interpreter.set_tensor(inp["index"], pixels[None])
+            interpreter.invoke()
+            vector = interpreter.get_tensor(out["index"])[0]
+            embeddings[i] = vector / np.linalg.norm(vector)
+            valid[i] = True
     print(f"[embed] finished {len(image_paths):,} images in {time.perf_counter() - t0:.1f}s", flush=True)
-    return combined, art_out, full_out, valid_out
+    return embeddings, valid
 
 
 def match_en_to_jp(
     en_cards: list[dict[str, Any]], jp_clusters: list[dict[str, Any]]
 ) -> dict[str, dict[str, Any]]:
     import numpy as np
-    import torch
 
     valid_jp: list[dict[str, Any]] = []
     jp_paths: list[str] = []
@@ -432,31 +430,34 @@ def match_en_to_jp(
             valid_jp.append(cl)
             jp_paths.append(str(p))
 
-    en_paths = [c["imgPath"] for c in en_cards]
-    en_comb, en_art, en_full, en_ok = compute_gpu_embeddings(en_paths)
-    jp_comb, jp_art, jp_full, jp_ok = compute_gpu_embeddings(jp_paths)
-
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    en_comb_t = torch.from_numpy(en_comb).to(device)
-    jp_comb_t = torch.from_numpy(jp_comb).to(device)
-    en_art_t = torch.from_numpy(en_art).to(device)
-    jp_art_t = torch.from_numpy(jp_art).to(device)
-    en_full_t = torch.from_numpy(en_full).to(device)
-    jp_full_t = torch.from_numpy(jp_full).to(device)
+    en_emb, en_ok = compute_card_embeddings([c["imgPath"] for c in en_cards])
+    jp_emb, jp_ok = compute_card_embeddings(jp_paths)
 
     jp_by_title: dict[str, list[int]] = {}
     for idx, cl in enumerate(valid_jp):
         if jp_ok[idx]:
             jp_by_title.setdefault(cl["titleNorm"], []).append(idx)
+    jp_years = np.array([int(cl.get("publishedYear") or 0) for cl in valid_jp], dtype=np.int32)
 
     matches: dict[str, dict[str, Any]] = {}
     name_hits = 0
     global_hits = 0
 
-    jp_years = np.array([int(cl.get("publishedYear") or 0) for cl in valid_jp], dtype=np.int32)
-    jp_years_t = torch.from_numpy(jp_years).to(device)
+    def record(ec: dict[str, Any], cl: dict[str, Any], score: float, via: str) -> None:
+        matches[ec["id"]] = {
+            "setId": ec["setId"],
+            "clusterKey": cl["key"],
+            "groupId": cl["groupId"],
+            "groupAbbr": cl["groupAbbr"],
+            "groupName": cl["groupName"],
+            "jpName": cl["name"],
+            "jpNumber": cl["number"],
+            "sim": round(score, 4),
+            "via": via,
+            "variants": cl["variants"],
+        }
 
-    # Pass 1: Name-guided artwork match with full-art + art-window max and release-era guard
+    # Pass 1: same name, with release-era, HP and print-treatment guards
     unmatched_indices: list[int] = []
     for i, ec in enumerate(en_cards):
         if not en_ok[i]:
@@ -468,90 +469,59 @@ def match_en_to_jp(
 
         en_year = int(ec.get("releaseYear") or 0)
         if en_year > 0:
-            era_cands = [
-                j for j in cands if jp_years[j] == 0 or abs(en_year - int(jp_years[j])) <= 4
-            ]
+            era_cands = [j for j in cands if jp_years[j] == 0 or abs(en_year - int(jp_years[j])) <= 4]
         else:
             era_cands = cands
         if not era_cands:
             continue
 
-        # Filter by HP when both EN & JP have HP and HP-compatible candidates exist
         if ec["hp"]:
             hp_cands = [j for j in era_cands if not valid_jp[j]["hp"] or valid_jp[j]["hp"] == ec["hp"]]
             if hp_cands:
                 era_cands = hp_cands
 
-        cand_idx = torch.tensor(era_cands, device=device, dtype=torch.long)
-        sim_comb = torch.mv(jp_comb_t[cand_idx], en_comb_t[i])
-        sim_art = torch.mv(jp_art_t[cand_idx], en_art_t[i])
-        sim_full = torch.mv(jp_full_t[cand_idx], en_full_t[i])
-        raw_score = torch.maximum(torch.maximum(sim_comb, sim_art), sim_full)
+        treatment = None if GALLERY_NUMBER.match(ec["number"]) else EN_TREATMENTS.get(ec["rarity"])
+        treated_cands = [j for j in era_cands if treatment and JP_TREATMENTS.get(valid_jp[j]["rarity"]) == treatment]
+        if treated_cands:
+            era_cands = treated_cands
 
+        scores = jp_emb[era_cands] @ en_emb[i]
+        rank_scores = scores.copy()
         if en_year > 0:
-            y_diff = torch.abs(jp_years_t[cand_idx].float() - float(en_year))
-            era_bonus = torch.where(
-                jp_years_t[cand_idx] > 0,
-                torch.clamp(1.0 - y_diff / 4.0, min=0.0) * 0.03,
-                torch.zeros_like(y_diff),
-            )
-            rank_score = raw_score + era_bonus
-        else:
-            rank_score = raw_score
+            years = jp_years[era_cands]
+            closeness = np.clip(1.0 - np.abs(years - en_year) / 4.0, 0.0, None)
+            rank_scores += np.where(years > 0, closeness * 0.03, 0.0)
 
-        best_local = int(torch.argmax(rank_score).item())
-        best_score = float(raw_score[best_local].item())
-        best_j = era_cands[best_local]
+        best_local = int(np.argmax(rank_scores))
+        best_score = float(scores[best_local])
+        runner_up = float(np.max(np.delete(scores, best_local))) if len(era_cands) >= 2 else 0.0
+        margin = best_score - runner_up
 
-        if len(era_cands) >= 2:
-            top2_vals = torch.topk(raw_score, k=2).values
-            margin = float((top2_vals[0] - top2_vals[1]).item())
-        else:
-            margin = 1.0
-
-        accept = best_score >= 0.62 or (best_score >= 0.54 and (len(era_cands) == 1 or margin >= 0.05))
+        accept = (
+            best_score >= NAME_MATCH_SURE_SIM
+            or (best_score >= NAME_MATCH_MIN_SIM and margin >= NAME_MATCH_MIN_MARGIN)
+            or (len(era_cands) == 1 and best_score >= SOLE_CANDIDATE_MIN_SIM)
+            or (len(treated_cands) == 1 and best_score >= TREATMENT_CONFIRMED_MIN_SIM)
+        )
         if accept:
-            cl = valid_jp[best_j]
-            matches[ec["id"]] = {
-                "setId": ec["setId"],
-                "clusterKey": cl["key"],
-                "groupId": cl["groupId"],
-                "groupAbbr": cl["groupAbbr"],
-                "groupName": cl["groupName"],
-                "jpName": cl["name"],
-                "jpNumber": cl["number"],
-                "sim": round(best_score, 4),
-                "via": "name+art",
-                "variants": cl["variants"],
-            }
+            record(ec, valid_jp[era_cands[best_local]], best_score, "name+art")
             name_hits += 1
         else:
             unmatched_indices.append(i)
 
-    # Pass 2: Global artwork match for Trainers/Items with pre-localization JP names
-    jp_valid_mask = torch.from_numpy(jp_ok).to(device)
-    batch = 512
-    for start in range(0, len(unmatched_indices), batch):
-        sub = unmatched_indices[start : start + batch]
-        sub_t = torch.tensor(sub, device=device, dtype=torch.long)
-        sims_comb = torch.mm(en_comb_t[sub_t], jp_comb_t.T)
-        sims_art = torch.mm(en_art_t[sub_t], jp_art_t.T)
-        sims_full = torch.mm(en_full_t[sub_t], jp_full_t.T)
-        sims = torch.maximum(torch.maximum(sims_comb, sims_art), sims_full)
-        sims[:, ~jp_valid_mask] = -1.0
-
-        top2 = torch.topk(sims, k=2, dim=1)
-        vals_np = top2.values.cpu().numpy()
-        idxs_np = top2.indices.cpu().numpy()
-
+    # Pass 2: artwork alone, for Trainers and Items whose JP names predate localization
+    for start in range(0, len(unmatched_indices), 512):
+        sub = unmatched_indices[start : start + 512]
+        sims = en_emb[sub] @ jp_emb.T
+        sims[:, ~jp_ok] = -1.0
+        top2 = np.argsort(sims, axis=1)[:, -2:]
         for k, en_i in enumerate(sub):
-            sc = float(vals_np[k, 0])
-            sc2 = float(vals_np[k, 1])
-            margin = sc - sc2
-            if sc < 0.74 or (sc < 0.84 and margin < 0.07):
+            j_idx = int(top2[k, 1])
+            score = float(sims[k, j_idx])
+            margin = score - float(sims[k, top2[k, 0]])
+            if score < GLOBAL_MATCH_SURE_SIM and (score < GLOBAL_MATCH_MIN_SIM or margin < GLOBAL_MATCH_MIN_MARGIN):
                 continue
             ec = en_cards[en_i]
-            j_idx = int(idxs_np[k, 0])
             cl = valid_jp[j_idx]
             en_year = int(ec.get("releaseYear") or 0)
             jp_year = int(jp_years[j_idx])
@@ -559,18 +529,7 @@ def match_en_to_jp(
                 continue
             if ec["hp"] and cl["hp"] and ec["hp"] != cl["hp"]:
                 continue
-            matches[ec["id"]] = {
-                "setId": ec["setId"],
-                "clusterKey": cl["key"],
-                "groupId": cl["groupId"],
-                "groupAbbr": cl["groupAbbr"],
-                "groupName": cl["groupName"],
-                "jpName": cl["name"],
-                "jpNumber": cl["number"],
-                "sim": round(sc, 4),
-                "via": "global-art",
-                "variants": cl["variants"],
-            }
+            record(ec, cl, score, "global-art")
             global_hits += 1
 
     print(

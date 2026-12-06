@@ -24,7 +24,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import type { CardRecord, CardSummary } from '../types/catalog';
-import { cardDetailQuery, resolveAssetUrl, resolveCardTextures } from '../services/cards';
+import { assetUrl, cardDetailQuery, resolveCardTextures } from '../services/cards';
+import type { CardLinkInput } from '../services/links';
 import {
   buildPriceChartData,
   formatPercentChange,
@@ -165,9 +166,9 @@ export function CardDetailScreen({ cardId, previewUri }: CardDetailScreenProps) 
   const [priceMarket, setPriceMarket] = useState<'en' | 'jp'>('en');
   const [sheetExpanded, setSheetExpanded] = useState(false);
   const transitionSettled = useTransitionSettled();
+  const [chromeMounted, setChromeMounted] = useState(false);
 
   const membership = useCardMembership(cardId);
-  const storedCard = useCollectionStore((s) => s.cards[cardId]);
   const markCards = useCollectionStore((s) => s.markCards);
   const presentSheet = usePresentSheet();
 
@@ -176,7 +177,7 @@ export function CardDetailScreen({ cardId, previewUri }: CardDetailScreenProps) 
     [queryClient, cardId]
   );
 
-  const { data: response, isLoading, error } = useQuery(cardDetailQuery(cardId));
+  const { data: response, isLoading } = useQuery(cardDetailQuery(cardId));
   const fullCard: CardRecord | undefined = response?.data;
   const card = fullCard ?? cachedSummary;
 
@@ -244,16 +245,6 @@ export function CardDetailScreen({ cardId, previewUri }: CardDetailScreenProps) 
     };
   }, [activePriceSeries, setPrices]);
 
-  const textures = card ? resolveCardTextures(card, activeVariant) : null;
-  const frontUri = textures?.front ?? null;
-  const foilUri = textures?.foil ?? null;
-  const etchUri = textures?.etch ?? null;
-  const resolvedPreviewUri =
-    previewUri ??
-    resolveAssetUrl(activeVariant?.thumb) ??
-    card?.images.small ??
-    storedCard?.imageUri ??
-    null;
 
   const activePreset = useMemo(
     () =>
@@ -266,11 +257,11 @@ export function CardDetailScreen({ cardId, previewUri }: CardDetailScreenProps) 
             subtypes: card.subtypes,
             supertype: card.supertype,
             setId: card.setId,
-            hasFoilMap: Boolean(foilUri),
-            hasEtchMap: Boolean(etchUri),
+            hasFoilMap: Boolean(activeVariant?.foil),
+            hasEtchMap: Boolean(activeVariant?.etch),
           })
         : 'standard',
-    [card, activeVariant, foilUri, etchUri]
+    [card, activeVariant]
   );
 
   const glow = useMemo(
@@ -297,6 +288,11 @@ export function CardDetailScreen({ cardId, previewUri }: CardDetailScreenProps) 
       withSpring(0, { damping: 11, stiffness: 120, mass: 0.7 })
     );
   }, [cardTiltX, cardTiltY, stageScale, stageY]);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setChromeMounted(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   useEffect(() => {
     if (!sheetExpanded) return;
@@ -330,7 +326,7 @@ export function CardDetailScreen({ cardId, previewUri }: CardDetailScreenProps) 
 
   const topBarTop = insets.top + 8;
 
-  if (!card && isLoading) {
+  if (!activeVariant && isLoading) {
     return (
       <GlassScope style={styles.root}>
         <GlassBackground style={styles.fill}>
@@ -350,7 +346,7 @@ export function CardDetailScreen({ cardId, previewUri }: CardDetailScreenProps) 
     );
   }
 
-  if ((!card && error) || !card || !frontUri) {
+  if (!card || !activeVariant) {
     return (
       <GlassScope style={styles.root}>
         <GlassBackground style={styles.fill}>
@@ -400,10 +396,19 @@ export function CardDetailScreen({ cardId, previewUri }: CardDetailScreenProps) 
     fullCard?.regulationMark ? `Reg. ${fullCard.regulationMark}` : null,
   ].filter(Boolean) as string[];
 
-  const savedCard = {
-    ...saveableCard(card),
-    imageUri: resolveAssetUrl(activeVariant?.thumb) ?? card.images.small,
-  };
+  const textures = resolveCardTextures(activeVariant);
+  const resolvedPreviewUri = previewUri ?? assetUrl(activeVariant.thumb);
+  const savedCard = saveableCard({ ...card, thumb: activeVariant.thumb });
+  const linkTarget: CardLinkInput =
+    resolvedMarket === 'jp' && jpMeta
+      ? { market: 'jp', name: card.name, jp: jpMeta, tcgplayerProductId: activeProductId }
+      : {
+          market: 'en',
+          name: card.name,
+          number: card.number,
+          set: currentSet,
+          tcgplayerProductId: activeProductId,
+        };
 
   const toggleMark = (kind: CollectionKind, marked: boolean) => {
     hapticTap();
@@ -437,9 +442,9 @@ export function CardDetailScreen({ cardId, previewUri }: CardDetailScreenProps) 
         >
           <InteractiveCard
             cardKey={`${card.id}-${activeVariant?.variant ?? 'base'}`}
-            frontSource={frontUri}
-            foilSource={foilUri}
-            etchSource={etchUri}
+            frontSource={textures.front}
+            foilSource={textures.foil}
+            etchSource={textures.etch}
             placeholderUri={resolvedPreviewUri}
             preset={activePreset}
             glowRgb={glow.rgb}
@@ -492,116 +497,109 @@ export function CardDetailScreen({ cardId, previewUri }: CardDetailScreenProps) 
         />
       </Animated.View>
 
-      <View pointerEvents="box-none" style={[styles.topBar, { top: topBarTop }]}>
-        <Pressable onPress={() => router.back()} hitSlop={8} accessibilityLabel="Go back">
-          <LiquidGlass interactive radius={radii.pill} contentStyle={styles.backPill}>
-            <ChevronIcon direction="left" color={colors.text} size={19} />
-          </LiquidGlass>
-        </Pressable>
+      {chromeMounted ? (
+        <>
+          <View pointerEvents="box-none" style={[styles.topBar, { top: topBarTop }]}>
+            <Pressable onPress={() => router.back()} hitSlop={8} accessibilityLabel="Go back">
+              <LiquidGlass interactive radius={radii.pill} contentStyle={styles.backPill}>
+                <ChevronIcon direction="left" color={colors.text} size={19} />
+              </LiquidGlass>
+            </Pressable>
 
-        <LiquidGlass interactive radius={radii.pill} contentStyle={styles.actionIsland}>
-          <ActionToggleButton
-            active={isOwned}
-            accentColor={colors.owned}
-            onPress={() => toggleMark('owned', isOwned)}
-            accessibilityLabel={isOwned ? 'Remove from owned' : 'Mark as owned'}
-          >
-            <CheckCircleIcon
-              size={19}
-              color={isOwned ? colors.owned : colors.textSecondary}
-              filled={isOwned}
-            />
-          </ActionToggleButton>
-          <View style={styles.islandDivider} />
-          <ActionToggleButton
-            active={isWishlisted}
-            accentColor={colors.danger}
-            onPress={() => toggleMark('wishlist', isWishlisted)}
-            accessibilityLabel={isWishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
-          >
-            <HeartIcon
-              size={19}
-              color={isWishlisted ? colors.danger : colors.textSecondary}
-              filled={isWishlisted}
-            />
-          </ActionToggleButton>
-          <View style={styles.islandDivider} />
-          <ActionToggleButton
-            active={inCollections}
-            accentColor={colors.text}
-            onPress={openCollectionPicker}
-            accessibilityLabel="Collections"
-          >
-            <CardsIcon size={19} color={inCollections ? colors.text : colors.textSecondary} />
-          </ActionToggleButton>
-        </LiquidGlass>
-      </View>
-
-      <CardDetailSheet
-        peekHeight={peekHeight}
-        expandedHeight={expandedHeight}
-        bottomInset={insets.bottom}
-        progress={sheetProgress}
-        expanded={sheetExpanded}
-        onExpandedChange={setSheetExpanded}
-        title={card.name}
-        subtitle={sheetSubtitle}
-        peekPrice={headerPriceLabel || null}
-        peekDelta={peekDelta}
-        peekFallbackRight={card.hp ? `${card.hp} HP` : null}
-      >
-        {transitionSettled || sheetExpanded ? (
-          <>
-            {cardPriceMap && activePriceKey && setPrices ? (
-              <PriceHistoryCard
-                hideTopBorder
-                priceMap={cardPriceMap}
-                epoch={setPrices.epoch}
-                updated={setPrices.updated}
-                activeKey={activePriceKey}
-                onSelectKey={setPriceKeyOverride}
-                market={resolvedMarket}
-                hasEn={hasEnPrices}
-                hasJp={hasJpPrices}
-                marketMetaLabel={activeMarketMetaLabel}
-                onSelectMarket={(next) => {
-                  setPriceMarket(next);
-                  setPriceKeyOverride(null);
-                }}
-                rightAccessory={
-                  <CardMarketLinks
-                    name={card.name}
-                    number={resolvedMarket === 'jp' && jpMeta?.n ? jpMeta.n : card.number}
-                    setName={resolvedMarket === 'jp' ? jpMeta?.g ?? null : setName}
-                    tcgplayerProductId={activeProductId}
-                    market={resolvedMarket}
-                  />
-                }
-              />
-            ) : (
-              <View style={styles.unpricedBar}>
-                <Text style={styles.unpricedLabel}>No market data</Text>
-                <CardMarketLinks
-                  name={card.name}
-                  number={card.number}
-                  setName={setName}
-                  tcgplayerProductId={activeProductId}
+            <LiquidGlass interactive radius={radii.pill} contentStyle={styles.actionIsland}>
+              <ActionToggleButton
+                active={isOwned}
+                accentColor={colors.owned}
+                onPress={() => toggleMark('owned', isOwned)}
+                accessibilityLabel={isOwned ? 'Remove from owned' : 'Mark as owned'}
+              >
+                <CheckCircleIcon
+                  size={19}
+                  color={isOwned ? colors.owned : colors.textSecondary}
+                  filled={isOwned}
                 />
-              </View>
-            )}
+              </ActionToggleButton>
+              <View style={styles.islandDivider} />
+              <ActionToggleButton
+                active={isWishlisted}
+                accentColor={colors.danger}
+                onPress={() => toggleMark('wishlist', isWishlisted)}
+                accessibilityLabel={isWishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
+              >
+                <HeartIcon
+                  size={19}
+                  color={isWishlisted ? colors.danger : colors.textSecondary}
+                  filled={isWishlisted}
+                />
+              </ActionToggleButton>
+              <View style={styles.islandDivider} />
+              <ActionToggleButton
+                active={inCollections}
+                accentColor={colors.text}
+                onPress={openCollectionPicker}
+                accessibilityLabel="Collections"
+              >
+                <CardsIcon size={19} color={inCollections ? colors.text : colors.textSecondary} />
+              </ActionToggleButton>
+            </LiquidGlass>
+          </View>
 
-            <CollectionChips cardId={card.id} onEdit={openCollectionPicker} />
+          <CardDetailSheet
+            peekHeight={peekHeight}
+            expandedHeight={expandedHeight}
+            bottomInset={insets.bottom}
+            progress={sheetProgress}
+            expanded={sheetExpanded}
+            onExpandedChange={setSheetExpanded}
+            title={card.name}
+            subtitle={sheetSubtitle}
+            peekPrice={headerPriceLabel || null}
+            peekDelta={peekDelta}
+            peekFallbackRight={card.hp ? `${card.hp} HP` : null}
+          >
+            {transitionSettled || sheetExpanded ? (
+              <>
+                {cardPriceMap && activePriceKey && setPrices ? (
+                  <PriceHistoryCard
+                    hideTopBorder
+                    priceMap={cardPriceMap}
+                    epoch={setPrices.epoch}
+                    updated={setPrices.updated}
+                    activeKey={activePriceKey}
+                    onSelectKey={setPriceKeyOverride}
+                    market={resolvedMarket}
+                    hasEn={hasEnPrices}
+                    hasJp={hasJpPrices}
+                    marketMetaLabel={activeMarketMetaLabel}
+                    onSelectMarket={(next) => {
+                      setPriceMarket(next);
+                      setPriceKeyOverride(null);
+                    }}
+                    rightAccessory={
+                      <CardMarketLinks target={linkTarget} />
+                    }
+                  />
+                ) : (
+                  <View style={styles.unpricedBar}>
+                    <Text style={styles.unpricedLabel}>No market data</Text>
+                    <CardMarketLinks target={linkTarget} />
+                  </View>
+                )}
 
-            {fullCard ? <CardInfo card={fullCard} /> : null}
+                <CollectionChips cardId={card.id} onEdit={openCollectionPicker} />
 
-            {metaItems.length > 0 ? (
-              <View style={styles.metaFooter}>
-                <Text style={styles.metaFooterText}>{metaItems.join(' · ')}</Text>
-              </View>
+                {fullCard ? <CardInfo card={fullCard} /> : null}
+
+                {metaItems.length > 0 ? (
+                  <View style={styles.metaFooter}>
+                    <Text style={styles.metaFooterText}>{metaItems.join(' · ')}</Text>
+                  </View>
+                ) : null}
+              </>
             ) : null}
-          </>
-        ) : null}
-      </CardDetailSheet>
+          </CardDetailSheet>
+        </>
+      ) : null}
     </GlassScope>
   );
 }

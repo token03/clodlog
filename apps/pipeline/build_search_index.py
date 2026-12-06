@@ -4,7 +4,7 @@
 Reads:
   pokemon-tcg-data/sets/en.json
   pokemon-tcg-data/cards/en/<setId>.json
-  data/assets/<setId>/manifest.json (optional, for local WebP thumbs)
+  data/assets/<setId>/manifest.json (every card must have a local WebP thumb)
 
 Writes:
   data/search-index.json
@@ -25,13 +25,7 @@ OUT_FILE = REPO_ROOT / "data" / "search-index.json"
 
 
 def load_manifest_thumbs(set_id: str) -> dict[str, str]:
-    manifest_path = ASSETS_DIR / set_id / "manifest.json"
-    if not manifest_path.exists():
-        return {}
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    manifest = json.loads((ASSETS_DIR / set_id / "manifest.json").read_text(encoding="utf-8"))
     thumbs: dict[str, str] = {}
     for card_id, entries in manifest.get("cards", {}).items():
         if not entries:
@@ -60,9 +54,10 @@ def main() -> None:
         cards = json.loads(card_file.read_text(encoding="utf-8"))
         for c in cards:
             card_id = c["id"]
-            small_img = c.get("images", {}).get("small", "")
-            thumb = thumbs.get(card_id, "")
-            row = [
+            thumb = thumbs.get(card_id)
+            if not thumb:
+                raise SystemExit(f"{card_id} has no local thumb; run pipeline:sync-legacy first")
+            rows.append([
                 card_id,
                 c.get("name", ""),
                 c.get("number", ""),
@@ -72,11 +67,8 @@ def main() -> None:
                 ptcgo_code,
                 c.get("rarity", ""),
                 c.get("artist", ""),
-                small_img,
-            ]
-            if thumb:
-                row.append(thumb)
-            rows.append(row)
+                thumb,
+            ])
 
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

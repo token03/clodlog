@@ -3,9 +3,11 @@ import { Skia, type SkData, type SkImage } from '@shopify/react-native-skia';
 
 const MAX_CACHE_ENTRIES = 28;
 const MAX_RETRIES = 3;
+const MAX_PREFETCHED = 6;
 
 const imageCache = new Map<string, SkImage>();
 const inFlight = new Map<string, Promise<SkImage | null>>();
+const prefetched = new Map<string, Promise<SkData>>();
 const decodeQueue: Array<() => void> = [];
 let decodeScheduled = false;
 
@@ -52,9 +54,30 @@ function setCached(uri: string, img: SkImage): void {
   }
 }
 
+function takeData(uri: string): Promise<SkData> {
+  const pending = prefetched.get(uri);
+  if (!pending) return Skia.Data.fromURI(uri);
+  prefetched.delete(uri);
+  return pending;
+}
+
 async function decodeUriOnce(uri: string): Promise<SkImage | null> {
-  const skData = await Skia.Data.fromURI(uri);
-  return scheduleDecode(skData);
+  return scheduleDecode(await takeData(uri));
+}
+
+/** Downloads an image's bytes ahead of need; decoding, which blocks the JS thread, waits for loadSkiaImage */
+export function prefetchSkiaImage(uri: string): void {
+  if (imageCache.has(uri) || inFlight.has(uri) || prefetched.has(uri)) return;
+  const pending = Skia.Data.fromURI(uri);
+  pending.catch(() => {
+    if (prefetched.get(uri) === pending) prefetched.delete(uri);
+  });
+  prefetched.set(uri, pending);
+  while (prefetched.size > MAX_PREFETCHED) {
+    const oldestKey = prefetched.keys().next().value;
+    if (!oldestKey) break;
+    prefetched.delete(oldestKey);
+  }
 }
 
 export async function loadSkiaImage(uri: string): Promise<SkImage | null> {

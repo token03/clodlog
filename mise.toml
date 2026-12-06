@@ -45,12 +45,20 @@ description = "Sync Pokémon singles market prices and daily history from TCGCSV
 run = "uv run --with httpx[http2] python3 apps/pipeline/sync_prices.py"
 
 [tasks."pipeline:jp-prices"]
-description = "Sync Japanese TCGCSV Category 85 prices and match EN <-> JP cards on GPU"
-run = "uv run --with httpx[http2] --with torch --with torchvision --with pillow --with numpy python3 apps/pipeline/sync_jp_prices.py"
+description = "Sync Japanese TCGCSV Category 85 prices and match EN <-> JP cards with the scanner model"
+run = "uv run --with httpx[http2] --with ai-edge-litert --with pillow --with numpy python3 apps/pipeline/sync_jp_prices.py"
 
 [tasks."pipeline:scanner"]
 description = "Distill & export on-device LiteRT MobileNetV4 card embedder and scanner index"
 run = "uv run --with torch --with torchvision --with timm --with httpx --with pillow --with numpy --with litert-torch --with ai-edge-litert python3 apps/pipeline/train_scanner.py --skip-detector"
+
+[tasks."pipeline:legacy-foils"]
+description = "Generate BiRefNet foil masks for legacy holo cards lacking Malie textures"
+run = "uv run --with torch --with torchvision --with transformers --with timm --with einops --with kornia --with pillow --with numpy python3 apps/pipeline/generate_legacy_foils.py"
+
+[tasks."cdn:upload"]
+description = "Upload changed CDN files to the R2 bucket (needs CLOUDFLARE_API_TOKEN)"
+run = "bun run apps/pipeline/upload_cdn.ts"
 
 [tasks."pipeline:search-index"]
 description = "Rebuild enriched data/search-index.json for mobile fuzzy search"

@@ -3,12 +3,19 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { CardsIcon, CloseIcon, GridIcon, ScanFrameIcon, type IconProps } from '../../ui/Icons';
-import { hapticSelect } from '../../ui/haptics';
+import { hapticImpact, hapticSelect, hapticTap } from '../../ui/haptics';
 import { HUD_DOCK_WIDTH, HUD_GAP, HUD_SLOT, HudLayer, useHudSquish } from '../../ui/HudMorph';
 import { LiquidGlass } from '../../ui/LiquidGlass';
 import { tabBarInset, tabBarTravel, useTabBarVisibility } from '../../ui/TabBarVisibilityContext';
+import { usePressScale } from '../../ui/usePressScale';
 import { colors, radii } from '../../ui/theme';
 import { useSelection } from '../selection/CardSelection';
 import { SelectionActions } from '../selection/SelectionActions';
@@ -50,6 +57,8 @@ export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTab
   const clearSelection = useSelection((s) => s.clear);
   const dockSquish = useHudSquish(selecting);
   const circleSquish = useHudSquish(selecting);
+  const circlePress = usePressScale(0.86);
+  const shutterFlash = useSharedValue(0);
 
   useEffect(() => {
     activeIndex.value = withSpring(state.index, PILL_SPRING);
@@ -59,6 +68,24 @@ export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTab
   const activePillStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: activeIndex.value * (pillWidth + TAB_GAP) }],
   }));
+
+  const shutterFlashStyle = useAnimatedStyle(() => ({
+    opacity: shutterFlash.value,
+  }));
+
+  const onCirclePress = () => {
+    if (selecting) {
+      hapticTap();
+      clearSelection();
+      return;
+    }
+    hapticImpact();
+    shutterFlash.value = withSequence(
+      withTiming(0.32, { duration: 45 }),
+      withTiming(0, { duration: 220 })
+    );
+    router.push('/card/scan');
+  };
 
   const dockHideStyle = useAnimatedStyle(() => {
     const h = hideProgress.value;
@@ -140,13 +167,16 @@ export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTab
           </LiquidGlass>
         </Animated.View>
 
-        <Animated.View style={circleSquish}>
+        <Animated.View style={[circleSquish, circlePress.style]}>
           <Pressable
-            onPress={selecting ? clearSelection : () => router.push('/card/scan')}
+            onPressIn={circlePress.onPressIn}
+            onPressOut={circlePress.onPressOut}
+            onPress={onCirclePress}
             hitSlop={8}
             accessibilityLabel={selecting ? 'Cancel selection' : 'Scan card with camera'}
           >
             <LiquidGlass interactive radius={radii.pill} contentStyle={styles.circle}>
+              <Animated.View pointerEvents="none" style={[styles.shutterFlash, shutterFlashStyle]} />
               <HudLayer shown={!selecting}>
                 <ScanFrameIcon color={colors.text} size={19} />
               </HudLayer>
@@ -199,6 +229,10 @@ const styles = StyleSheet.create({
     height: HUD_SLOT,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  shutterFlash: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: colors.text,
   },
   circleOverlay: {
     ...StyleSheet.absoluteFill,

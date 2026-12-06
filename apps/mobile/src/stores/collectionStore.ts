@@ -1,11 +1,21 @@
-import { createMMKV } from 'react-native-mmkv';
 import { create } from 'zustand';
-import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
-import { cardThumbUri } from '../services/cards';
+import { persist } from 'zustand/middleware';
 import type { CardSummary } from '../types/catalog';
+import { mmkvStorage } from './mmkvStorage';
 
 export type CollectionKind = 'owned' | 'wishlist';
-export type CollectionView = 'grid' | 'binder';
+export type CollectionIconName =
+  | 'check'
+  | 'heart'
+  | 'star'
+  | 'sparkle'
+  | 'bolt'
+  | 'flame'
+  | 'drop'
+  | 'leaf'
+  | 'moon'
+  | 'crown'
+  | 'gem';
 
 export interface SaveableCard {
   id: string;
@@ -13,15 +23,16 @@ export interface SaveableCard {
   number: string;
   setId: string;
   rarity?: string;
-  imageUri: string;
+  /** Asset path, resolved against whichever CDN the app points at */
+  thumb: string;
 }
 
 export interface Collection {
   id: string;
   name: string;
   kind: CollectionKind;
-  view: CollectionView;
-  /** Order cards were added in; binder pockets fill in this order */
+  icon: CollectionIconName;
+  /** Order cards were added in */
   cardIds: string[];
 }
 
@@ -31,9 +42,24 @@ export const DEFAULT_COLLECTION_IDS: Record<CollectionKind, string> = {
   wishlist: 'wishlist',
 };
 
+const DEFAULT_ICONS: Record<CollectionKind, CollectionIconName> = { owned: 'check', wishlist: 'heart' };
+const CUSTOM_ICON: CollectionIconName = 'star';
+
 const DEFAULT_COLLECTIONS: Collection[] = [
-  { id: DEFAULT_COLLECTION_IDS.owned, name: 'Collection', kind: 'owned', view: 'grid', cardIds: [] },
-  { id: DEFAULT_COLLECTION_IDS.wishlist, name: 'Wishlist', kind: 'wishlist', view: 'grid', cardIds: [] },
+  {
+    id: DEFAULT_COLLECTION_IDS.owned,
+    name: 'Owned',
+    kind: 'owned',
+    icon: DEFAULT_ICONS.owned,
+    cardIds: [],
+  },
+  {
+    id: DEFAULT_COLLECTION_IDS.wishlist,
+    name: 'Wishlist',
+    kind: 'wishlist',
+    icon: DEFAULT_ICONS.wishlist,
+    cardIds: [],
+  },
 ];
 
 interface CollectionState {
@@ -45,25 +71,15 @@ interface CollectionState {
   removeCards: (cardIds: string[], collectionId: string) => void;
   /** Own or want the cards via the default collection of that kind; unmarking clears every collection of the kind */
   markCards: (cards: SaveableCard[], kind: CollectionKind, marked: boolean) => void;
-  createCollection: (name: string, kind: CollectionKind) => string;
+  createCollection: (name: string, kind: CollectionKind, icon: CollectionIconName) => string;
   renameCollection: (collectionId: string, name: string) => void;
+  setCollectionIcon: (collectionId: string, icon: CollectionIconName) => void;
   deleteCollection: (collectionId: string) => void;
   reorderCollections: (orderedIds: string[]) => void;
-  setCollectionView: (collectionId: string, view: CollectionView) => void;
 }
 
-const mmkv = createMMKV({ id: 'clodlog-collection' });
-
-const mmkvStorage: StateStorage = {
-  getItem: (name) => mmkv.getString(name) ?? null,
-  setItem: (name, value) => mmkv.set(name, value),
-  removeItem: (name) => {
-    mmkv.remove(name);
-  },
-};
-
 export function saveableCard(
-  card: Pick<CardSummary, 'id' | 'name' | 'number' | 'setId' | 'rarity' | 'images' | 'variants'>
+  card: Pick<CardSummary, 'id' | 'name' | 'number' | 'setId' | 'rarity' | 'thumb'>
 ): SaveableCard {
   return {
     id: card.id,
@@ -71,7 +87,7 @@ export function saveableCard(
     number: card.number,
     setId: card.setId,
     rarity: card.rarity,
-    imageUri: cardThumbUri(card),
+    thumb: card.thumb,
   };
 }
 
@@ -147,13 +163,21 @@ export const useCollectionStore = create<CollectionState>()(
           return { collections, cards: pruned(state.cards, collections) };
         }),
 
-      createCollection: (name, kind) => {
+      createCollection: (name, kind, icon) => {
         const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
         set((state) => ({
-          collections: [...state.collections, { id, name, kind, view: 'grid', cardIds: [] }],
+          collections: [...state.collections, { id, name, kind, icon, cardIds: [] }],
         }));
         return id;
       },
+
+      setCollectionIcon: (collectionId, icon) =>
+        set((state) => ({
+          collections: updateCollection(state.collections, collectionId, (collection) => ({
+            ...collection,
+            icon,
+          })),
+        })),
 
       renameCollection: (collectionId, name) =>
         set((state) => ({
@@ -178,25 +202,59 @@ export const useCollectionStore = create<CollectionState>()(
           const byId = new Map(state.collections.map((collection) => [collection.id, collection]));
           return { collections: orderedIds.flatMap((id) => byId.get(id) ?? []) };
         }),
-
-      setCollectionView: (collectionId, view) =>
-        set((state) => ({
-          collections: updateCollection(state.collections, collectionId, (collection) => ({
-            ...collection,
-            view,
-          })),
-        })),
     }),
     {
       name: 'collection-v1',
-      version: 2,
-      storage: createJSONStorage(() => mmkvStorage),
-      migrate: (persisted, version) => (version < 2 ? fromBuckets(persisted) : persisted) as CollectionState,
+      version: 4,
+      storage: mmkvStorage('clodlog-collection'),
+      migrate: (persisted, version) => {
+        const collections = version < 2 ? fromBuckets(persisted) : persisted;
+        const iconed = version < 3 ? withIcons(collections) : collections;
+        return (version < 4 ? withAssetPaths(iconed) : iconed) as CollectionState;
+      },
     }
   )
 );
 
-interface BucketItem extends SaveableCard {
+type StoredCardV3 = Omit<SaveableCard, 'thumb'> & { imageUri: string };
+
+/**
+ * Swaps stored thumbnail URLs, which baked in the CDN host, for asset paths. Cards saved
+ * with a hotlinked image get the path the legacy mirror writes for them.
+ */
+function withAssetPaths(persisted: unknown) {
+  const state = persisted as { cards: Record<string, StoredCardV3> };
+  const cards = Object.fromEntries(
+    Object.values(state.cards).map(({ imageUri, ...card }) => {
+      const assetsAt = imageUri.indexOf('/assets/');
+      const thumb =
+        assetsAt >= 0 ? imageUri.slice(assetsAt) : `/assets/${card.setId}/thumb/${card.id}_std.webp`;
+      return [card.id, { ...card, thumb }];
+    })
+  );
+  return { ...state, cards };
+}
+
+/** Gives every collection an icon and renames the default "Collection" to "Owned" */
+function withIcons(persisted: unknown) {
+  const state = persisted as { collections: Omit<Collection, 'icon'>[] };
+  return {
+    ...state,
+    collections: state.collections.map((collection) => {
+      const isDefault = isDefaultCollection(collection.id);
+      return {
+        ...collection,
+        name:
+          collection.id === DEFAULT_COLLECTION_IDS.owned && collection.name === 'Collection'
+            ? 'Owned'
+            : collection.name,
+        icon: isDefault ? DEFAULT_ICONS[collection.kind] : CUSTOM_ICON,
+      };
+    }),
+  };
+}
+
+interface BucketItem extends StoredCardV3 {
   bucket: CollectionKind;
   addedAt: number;
 }
@@ -228,7 +286,7 @@ function fromBuckets(persisted: unknown) {
       id,
       name,
       kind: bucket,
-      view: 'binder' as const,
+      icon: CUSTOM_ICON,
       cardIds: cardIds.filter((cardId) => cardId in cards),
     })),
   ];

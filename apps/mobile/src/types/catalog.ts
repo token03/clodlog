@@ -10,16 +10,16 @@ export interface CardSummary {
   number: string;
   rarity?: string;
   setId: string;
-  images: {
-    small: string;
-    large: string;
-  };
+  /** Asset path of the primary variant's thumbnail */
+  thumb: string;
+  /** Absent on search results, which only carry the thumbnail */
   variants?: CardAssetVariant[];
 }
 
-export interface CardRecord extends Omit<Card, 'set'> {
+export interface CardRecord extends Omit<Card, 'set' | 'variants'> {
   setId: string;
-  variants?: CardAssetVariant[];
+  /** Primary variant first; every card has at least one */
+  variants: CardAssetVariant[];
 }
 
 export interface VariantPriceSeries {

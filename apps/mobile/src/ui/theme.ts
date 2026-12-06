@@ -7,7 +7,6 @@ export const colors = {
   surfaceSheetFallback: 'rgba(12, 15, 25, 0.92)',
   surfaceActive: 'rgba(248, 250, 252, 0.16)',
   chipBg: 'rgba(255, 255, 255, 0.08)',
-  binderPage: '#11141C',
   scrim: 'rgba(3, 5, 10, 0.56)',
   text: '#F8FAFC',
   textSecondary: '#CBD5E1',

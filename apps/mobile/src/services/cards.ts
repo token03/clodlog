@@ -40,27 +40,24 @@ export interface CardTextureUris {
   etch: string | null;
 }
 
-export function resolveCardTextures(
-  card: Pick<CardSummary, 'images'>,
-  variant: CardAssetVariant | undefined
-): CardTextureUris {
+export function resolveCardTextures(variant: CardAssetVariant): CardTextureUris {
   return {
-    front: resolveAssetUrl(variant?.front) ?? card.images.large,
-    foil: resolveAssetUrl(variant?.foil),
-    etch: resolveAssetUrl(variant?.etch),
+    front: assetUrl(variant.front),
+    foil: resolveAssetUrl(variant.foil),
+    etch: resolveAssetUrl(variant.etch),
   };
 }
 
 export function assetUrl(assetPath: string): string {
-  return /^https?:\/\//.test(assetPath) ? assetPath : `${DATA_URL}${assetPath}`;
+  return `${DATA_URL}${assetPath}`;
 }
 
 export function resolveAssetUrl(assetPath: string | null | undefined): string | null {
   return assetPath ? assetUrl(assetPath) : null;
 }
 
-function normalizeVariants(entries?: ManifestVariantEntry[]): CardAssetVariant[] | undefined {
-  if (!entries || entries.length === 0) return undefined;
+function normalizeVariants(cardId: string, entries: ManifestVariantEntry[] | undefined): CardAssetVariant[] {
+  if (!entries || entries.length === 0) throw new Error(`No art for ${cardId} in its set manifest`);
   return [...entries]
     .sort((a, b) => (VARIANT_ORDER[a.variant] ?? 99) - (VARIANT_ORDER[b.variant] ?? 99))
     .map((entry) => ({
@@ -80,7 +77,7 @@ async function loadSetRecords(setId: string): Promise<CardRecord[]> {
 
   const task = Promise.all([
     fetchStaticJson<Omit<CardRecord, 'setId' | 'variants'>[]>(`/data/cards/en/${setId}.json`),
-    fetchStaticJson<SetManifest>(`/assets/${setId}/manifest.json`, { optional: true }),
+    fetchStaticJson<SetManifest>(`/assets/${setId}/manifest.json`),
   ])
     .then(([rawCards, manifest]) => {
       const manifestCards = manifest?.cards ?? {};
@@ -89,7 +86,7 @@ async function loadSetRecords(setId: string): Promise<CardRecord[]> {
         subtypes: card.subtypes ?? [],
         types: card.types ?? [],
         setId,
-        variants: normalizeVariants(manifestCards[card.id]),
+        variants: normalizeVariants(card.id, manifestCards[card.id]),
       }));
     })
     .catch((err) => {
@@ -112,7 +109,7 @@ function toSummary(card: CardRecord): CardSummary {
     number: card.number,
     rarity: card.rarity,
     setId: card.setId,
-    images: card.images,
+    thumb: card.variants[0]!.thumb,
     variants: card.variants,
   };
 }
@@ -133,8 +130,8 @@ async function getCardDetail(id: string): Promise<{ data: CardRecord }> {
   return { data: hit };
 }
 
-export function cardThumbUri(card: Pick<CardSummary, 'variants' | 'images'>): string {
-  return resolveAssetUrl(card.variants?.[0]?.thumb) ?? card.images.small;
+export function cardThumbUri(card: Pick<CardSummary, 'thumb'>): string {
+  return assetUrl(card.thumb);
 }
 
 export function setCardsQuery(setId: string) {

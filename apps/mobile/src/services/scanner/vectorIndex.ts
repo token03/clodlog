@@ -1,4 +1,4 @@
-import { resolveAssetUrl } from '../cards';
+import { assetUrl } from '../cards';
 import { ensureCachedScannerFile } from './assetCache';
 import {
   EMB_DIM,
@@ -111,7 +111,7 @@ function parseIndex(indexBytes: Uint8Array, tuples: ScannerCardTuple[]): ParsedI
 
     cards[i] = {
       id: t[0],
-      thumb: resolveAssetUrl(t[1]) ?? t[1],
+      thumb: assetUrl(t[1]),
       name: t[2] ?? '',
       normNameTokens: tokenizeCardName(t[2] ?? ''),
       number: rawNumber,

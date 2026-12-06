@@ -3,6 +3,7 @@ import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import {
   useCollectionStore,
   type Collection,
+  type CollectionIconName,
   type CollectionKind,
   type SaveableCard,
 } from '../../stores/collectionStore';
@@ -10,7 +11,7 @@ import { GlassSheet } from '../../ui/GlassSheet';
 import { hapticSelect } from '../../ui/haptics';
 import { CheckCircleIcon } from '../../ui/Icons';
 import { colors, radii } from '../../ui/theme';
-import { KindIcon } from './KindIcon';
+import { CollectionIcon } from './CollectionIcon';
 import { NewCollectionField } from './NewCollectionField';
 
 /** Toggles one or many cards in every collection; a filled check means all of them are in */
@@ -25,9 +26,9 @@ export function CollectionPickerSheet({
   const createCollection = useCollectionStore((s) => s.createCollection);
   const addCards = useCollectionStore((s) => s.addCards);
 
-  const createWithCards = (name: string, kind: CollectionKind) => {
+  const createWithCards = (name: string, kind: CollectionKind, icon: CollectionIconName) => {
     hapticSelect();
-    addCards(cards, createCollection(name, kind));
+    addCards(cards, createCollection(name, kind, icon));
   };
 
   return (
@@ -64,7 +65,7 @@ function PickerRow({ collection, cards }: { collection: Collection; cards: Savea
         accessibilityState={{ checked: all ? true : some ? 'mixed' : false }}
         style={({ pressed }) => [styles.row, pressed && styles.pressed]}
       >
-        <KindIcon kind={collection.kind} size={16} tinted={all} />
+        <CollectionIcon name={collection.icon} size={16} color={all ? colors.text : colors.textMuted} />
         <Text numberOfLines={1} style={[styles.name, all && styles.nameIn]}>
           {collection.name}
         </Text>

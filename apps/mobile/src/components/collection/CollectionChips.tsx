@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useCollectionStore } from '../../stores/collectionStore';
 import { PlusIcon } from '../../ui/Icons';
 import { colors, radii } from '../../ui/theme';
-import { KindIcon } from './KindIcon';
+import { CollectionIcon } from './CollectionIcon';
 
 /** The collections holding a card, as chips; tapping opens the picker */
 export function CollectionChips({ cardId, onEdit }: { cardId: string; onEdit: () => void }) {
@@ -18,9 +18,9 @@ export function CollectionChips({ cardId, onEdit }: { cardId: string; onEdit: ()
       accessibilityLabel="Collections"
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
-      {holding.map(({ id, name, kind }) => (
+      {holding.map(({ id, name, icon }) => (
         <View key={id} style={styles.chip}>
-          <KindIcon kind={kind} size={13} />
+          <CollectionIcon name={icon} size={13} />
           <Text numberOfLines={1} style={styles.name}>
             {name}
           </Text>
