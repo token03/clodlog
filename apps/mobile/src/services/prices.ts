@@ -6,6 +6,7 @@ import type {
   VariantPriceSeries,
 } from '../types/catalog';
 import { fetchStaticJson, readCachedJson, type CachedJson } from './api';
+import { groupThousands } from './text';
 
 export type PriceRangeKey = '1M' | '3M' | '1Y' | 'ALL';
 
@@ -108,15 +109,10 @@ export function formatPrice(cents: number | null | undefined, compact = false): 
   if (cents == null || !Number.isFinite(cents) || cents <= 0) return '';
   const dollars = cents / 100;
   if (compact) {
-    if (dollars >= 1000) {
-      return `$${Math.round(dollars).toLocaleString('en-US')}`;
-    }
+    if (dollars >= 1000) return `$${groupThousands(String(Math.round(dollars)))}`;
     return `$${dollars.toFixed(2)}`;
   }
-  return `$${dollars.toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  return `$${groupThousands(dollars.toFixed(2))}`;
 }
 
 export function formatPercentChange(pct: number): string {
@@ -139,10 +135,11 @@ export interface PriceSeriesSummary {
   deltaPct: number;
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 function dayOffsetToLabel(epochMs: number, dayOffset: number): string {
   const d = new Date(epochMs + dayOffset * 86_400_000);
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return `${months[d.getUTCMonth()]} ${d.getUTCDate()}, '${String(d.getUTCFullYear()).slice(-2)}`;
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, '${String(d.getUTCFullYear()).slice(-2)}`;
 }
 
 const RANGE_DAYS: Record<PriceRangeKey, number | null> = {

@@ -4,6 +4,15 @@ import type { CollectionIconName } from '../../stores/collectionStore';
 import { hapticSelect } from '../../ui/haptics';
 import { colors, radii } from '../../ui/theme';
 
+export function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return `rgba(255, 255, 255, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export const DEFAULT_ICON_COLORS: Record<CollectionIconName, string> = {
   check: colors.owned,
   heart: colors.danger,

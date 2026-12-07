@@ -1,5 +1,5 @@
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { memo, useCallback, useDeferredValue, useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View, type ListRenderItem } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import {
   activeFilterCount,
@@ -11,14 +11,13 @@ import {
   type FilterOption,
   type FilterSection,
 } from '../../services/cardFilters';
-import { normalizeText } from '../../services/text';
-import { describeSort, SortBar } from './SortBar';
-import { DEFAULT_CARD_SORT, type CardSort } from '../../stores/preferencesStore';
+import { groupThousands, normalizeText } from '../../services/text';
 import {
   GlassSheet,
   SHEET_FOOTER_FEATHER,
   SHEET_HEADER_HEIGHT,
   useSheetBottomPadding,
+  useSheetScroll,
 } from '../../ui/GlassSheet';
 import { hapticSelect } from '../../ui/haptics';
 import { ChevronIcon, CloseIcon, SearchIcon } from '../../ui/Icons';
@@ -27,8 +26,7 @@ import { colors, fonts, radii } from '../../ui/theme';
 const SET_SUGGESTIONS = 12;
 const GROUP_LAYOUT = LinearTransition.duration(220);
 const SHOW_BUTTON_HEIGHT = 48;
-/** Groups mounted per frame, so the sheet slides in at once and fills in behind its motion */
-const GROUPS_PER_FRAME = 3;
+const sectionKey = (section: FilterSection) => section.key;
 
 interface FilterSheetProps {
   visible: boolean;
@@ -36,51 +34,27 @@ interface FilterSheetProps {
   filters: CardFilters;
   /** Cards these filters would show, or undefined when nothing narrows the cards yet */
   countFor: (filters: CardFilters) => number | undefined;
-  /** No sort means best match, which only searches that rank by relevance offer */
-  sort: CardSort | null;
-  bestMatch?: boolean;
-  onApply: (filters: CardFilters, sort: CardSort | null) => void;
+  onApply: (filters: CardFilters) => void;
   onClose: () => void;
 }
 
 /**
  * Every filter as a dropdown of glass chips, summarising its picks while closed. Picks stay a draft
  * while the sheet is open, so tapping only redraws the chip and the count; the results behind
- * update once when the sheet closes.
+ * update once when the sheet closes. Sections render as a list, so opening mounts only the ones
+ * on screen.
  */
-export function FilterSheet({
-  visible,
-  sections,
-  filters,
-  countFor,
-  sort,
-  bestMatch = false,
-  onApply,
-  onClose,
-}: FilterSheetProps) {
+export function FilterSheet(props: FilterSheetProps) {
+  return props.visible ? <OpenFilterSheet {...props} /> : null;
+}
+
+function OpenFilterSheet({ sections, filters, countFor, onApply, onClose }: FilterSheetProps) {
   const [draft, setDraft] = useState(filters);
-  const [sortDraft, setSortDraft] = useState(sort);
   const bottomPadding = useSheetBottomPadding();
+  const { scrollOffset, scrollProps } = useSheetScroll();
   const [closedKeys, setClosedKeys] = useState<ReadonlySet<FacetKey>>(new Set());
-  const [mountedGroups, setMountedGroups] = useState(0);
 
-  useEffect(() => {
-    if (!visible) return;
-    setDraft(filters);
-    setSortDraft(sort);
-  }, [filters, sort, visible]);
-
-  useEffect(() => {
-    if (!visible) {
-      setMountedGroups(0);
-      return;
-    }
-    if (mountedGroups >= sections.length) return;
-    const frame = requestAnimationFrame(() => setMountedGroups((n) => n + GROUPS_PER_FRAME));
-    return () => cancelAnimationFrame(frame);
-  }, [mountedGroups, sections.length, visible]);
-
-  const countDraft = useDeferredValue(visible ? draft : null, null);
+  const countDraft = useDeferredValue<CardFilters | null>(draft, null);
   const count = useMemo(
     () => (countDraft ? countFor(countDraft) : undefined),
     [countDraft, countFor]
@@ -105,25 +79,53 @@ export function FilterSheet({
   }, []);
 
   const close = () => {
-    onApply(draft, sortDraft);
+    onApply(draft);
     onClose();
   };
 
   const picked = activeFilterCount(draft);
 
+  const shownSections = useMemo(
+    () => sections.filter((section) => sectionApplies(section, draft)),
+    [draft, sections]
+  );
+
+  const renderSection = useCallback<ListRenderItem<FilterSection>>(
+    ({ item }) =>
+      item.key === 'set' ? (
+        <SetGroup
+          section={item}
+          filters={draft}
+          open={!closedKeys.has(item.key)}
+          onOpen={setOpen}
+          onToggle={toggle}
+        />
+      ) : (
+        <FilterGroup
+          section={item}
+          picked={draft[item.key]}
+          open={!closedKeys.has(item.key)}
+          onOpen={setOpen}
+          onToggle={toggle}
+        />
+      ),
+    [closedKeys, draft, setOpen, toggle]
+  );
+
   return (
     <GlassSheet
-      visible={visible}
+      visible
       title="Filters"
       maxHeightRatio={0.84}
       floatingHeader
+      scrollOffset={scrollOffset}
       onClose={close}
       footer={
         <Pressable onPress={close} style={styles.showButton} accessibilityRole="button">
           <Text style={styles.showLabel}>
             {count === undefined
               ? 'Done'
-              : `Show ${count.toLocaleString()} ${count === 1 ? 'card' : 'cards'}`}
+              : `Show ${groupThousands(String(count))} ${count === 1 ? 'card' : 'cards'}`}
           </Text>
         </Pressable>
       }
@@ -135,7 +137,15 @@ export function FilterSheet({
         ) : null
       }
     >
-      <ScrollView
+      <Animated.FlatList
+        {...scrollProps}
+        data={shownSections}
+        renderItem={renderSection}
+        keyExtractor={sectionKey}
+        itemLayoutAnimation={GROUP_LAYOUT}
+        initialNumToRender={4}
+        maxToRenderPerBatch={2}
+        windowSize={5}
         style={styles.scroll}
         contentContainerStyle={[
           styles.sections,
@@ -144,49 +154,7 @@ export function FilterSheet({
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.group}>
-          <View style={styles.groupHeader}>
-            <Text style={styles.groupTitle}>Sort</Text>
-            <Text style={styles.summary} numberOfLines={1}>
-              {describeSort(sortDraft)}
-            </Text>
-          </View>
-          {bestMatch ? (
-            <SortBar clearable value={sortDraft} onChange={setSortDraft} style={styles.sortBar} />
-          ) : (
-            <SortBar
-              value={sortDraft ?? DEFAULT_CARD_SORT}
-              onChange={setSortDraft}
-              style={styles.sortBar}
-            />
-          )}
-        </View>
-        {sections
-          .slice(0, mountedGroups)
-          .filter((section) => sectionApplies(section, draft))
-          .map((section) =>
-            section.key === 'set' ? (
-              <SetGroup
-                key={section.key}
-                section={section}
-                filters={draft}
-                open={!closedKeys.has(section.key)}
-                onOpen={setOpen}
-                onToggle={toggle}
-              />
-            ) : (
-              <FilterGroup
-                key={section.key}
-                section={section}
-                picked={draft[section.key]}
-                open={!closedKeys.has(section.key)}
-                onOpen={setOpen}
-                onToggle={toggle}
-              />
-            )
-          )}
-      </ScrollView>
+      />
     </GlassSheet>
   );
 }
@@ -253,7 +221,7 @@ const FilterGroup = memo(function FilterGroup({
   onToggle: (facet: FacetKey, value: string) => void;
 }) {
   return (
-    <Animated.View layout={GROUP_LAYOUT} style={styles.group}>
+    <View style={styles.group}>
       <Pressable
         onPress={() => onOpen(section.key, !open)}
         accessibilityRole="button"
@@ -276,7 +244,7 @@ const FilterGroup = memo(function FilterGroup({
           />
         </Animated.View>
       ) : null}
-    </Animated.View>
+    </View>
   );
 });
 
@@ -319,7 +287,7 @@ function SetGroup({
   }, [picked, section.options, series, text]);
 
   return (
-    <Animated.View layout={GROUP_LAYOUT} style={styles.group}>
+    <View style={styles.group}>
       <Pressable
         onPress={() => onOpen(section.key, !open)}
         accessibilityRole="button"
@@ -361,7 +329,7 @@ function SetGroup({
           <ChipGroup facet="set" options={shown} picked={picked} onToggle={onToggle} />
         </Animated.View>
       ) : null}
-    </Animated.View>
+    </View>
   );
 }
 
@@ -404,16 +372,6 @@ const styles = StyleSheet.create({
   },
   sections: {
     paddingTop: SHEET_HEADER_HEIGHT,
-  },
-  sortBar: {
-    height: 44,
-    marginBottom: 8,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-    borderTopColor: 'rgba(255, 255, 255, 0.24)',
-    borderLeftColor: 'rgba(255, 255, 255, 0.14)',
   },
   group: {
     paddingBottom: 4,

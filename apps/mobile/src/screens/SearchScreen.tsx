@@ -20,15 +20,9 @@ import {
   useSelectionActions,
 } from '../components/selection/CardSelection';
 import { useSaveActions } from '../components/collection/useSaveActions';
-import { SelectionActions } from '../components/selection/SelectionActions';
 import { saveableCard } from '../stores/collectionStore';
-import {
-  SEARCH_PILL_HEIGHT,
-  SEARCH_PLACEHOLDER,
-  SearchPill,
-  searchPillText,
-} from '../components/search/SearchPill';
 import { FilterChip, FilterSheet } from '../components/search/FilterSheet';
+import { SEARCH_HUD_HEIGHT, SearchHud } from '../components/search/SearchHud';
 import {
   activeFilterCount,
   findFilterOption,
@@ -44,18 +38,17 @@ import {
   filterSectionsQuery,
   searchIndexQuery,
 } from '../services/cards';
-import { compareCards } from '../services/cardSort';
-import { countIndexedCards } from '../services/search';
+import { sortCards } from '../services/cardSort';
+import { countIndexedCards, fuzzyFilterSets } from '../services/search';
 import type { CardSort } from '../stores/preferencesStore';
 import { latestPricesQuery } from '../services/prices';
-import { fuzzyFilterSets } from '../services/search';
 import { setsCatalogQuery } from '../services/sets';
 import { AmbientBackdrop } from '../ui/AmbientBackdrop';
 import { EdgeFeathers } from '../ui/EdgeFeathers';
-import { HudLayer, useHudSquish } from '../ui/HudMorph';
-import { CloseIcon, FilterIcon, ScanFrameIcon, SearchIcon } from '../ui/Icons';
-import { GlassBackground, GlassScope, LiquidGlass } from '../ui/LiquidGlass';
-import { colors, radii } from '../ui/theme';
+import { ScanFrameIcon, SearchIcon } from '../ui/Icons';
+import { GlassBackground, GlassScope } from '../ui/LiquidGlass';
+import { tabBarInset } from '../ui/TabBarVisibilityContext';
+import { colors } from '../ui/theme';
 
 const MIN_QUERY_LENGTH = 2;
 const DEBOUNCE_MS = 60;
@@ -77,11 +70,11 @@ function Search() {
   const [filters, setFilters] = useState<CardFilters>(NO_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sort, setSort] = useState<CardSort | null>(null);
+  const [sorting, setSorting] = useState(false);
 
   const trimmed = query.trim();
   const hasCardQuery = trimmed.length >= MIN_QUERY_LENGTH;
   const filterCount = activeFilterCount(filters);
-  const refined = filterCount > 0 || sort !== null;
   const showCards = hasCardQuery || filterCount > 0;
 
   useEffect(() => {
@@ -102,11 +95,16 @@ function Search() {
     return trimmed ? fuzzyFilterSets(catalog.all, trimmed, 12) : catalog.all.slice(0, 8);
   }, [catalog, trimmed]);
 
+  const setRank = useMemo(() => {
+    const ranks = new Map(catalog?.all.map((set, index) => [set.id, index]));
+    return (setId: string) => ranks.get(setId) ?? ranks.size;
+  }, [catalog]);
+
   const cards = useMemo(() => {
     const results = showCards ? (cardResults?.data ?? []) : [];
     if (!sort) return results;
-    return [...results].sort((a, b) => compareCards(a, b, sort, latestPrices?.cards));
-  }, [cardResults?.data, latestPrices?.cards, showCards, sort]);
+    return sortCards(results, sort, latestPrices?.cards, setRank);
+  }, [cardResults?.data, latestPrices?.cards, setRank, showCards, sort]);
 
   const removeFilter = useCallback(
     (key: FacetKey, value: string) =>
@@ -118,7 +116,13 @@ function Search() {
 
   const openFilters = useCallback(() => {
     Keyboard.dismiss();
+    setSorting(false);
     setFiltersOpen(true);
+  }, []);
+
+  const toggleSort = useCallback(() => {
+    Keyboard.dismiss();
+    setSorting((open) => !open);
   }, []);
 
   const resolveSelected = useCallback(
@@ -129,27 +133,21 @@ function Search() {
   useSelectionActions(useSaveActions(resolveSelected), cardIds);
 
   const selecting = useSelection((s) => s.active);
-  const clearSelection = useSelection((s) => s.clear);
-  const pillSquish = useHudSquish(selecting);
-  const filterSquish = useHudSquish(selecting);
 
   useEffect(() => {
-    if (selecting) Keyboard.dismiss();
+    if (!selecting) return;
+    Keyboard.dismiss();
+    setSorting(false);
   }, [selecting]);
-
-  const clear = useCallback(() => {
-    setQuery('');
-    inputRef.current?.focus();
-  }, []);
 
   const openScanner = useCallback(() => {
     Keyboard.dismiss();
     router.replace('/card/scan');
   }, [router]);
 
-  const barBottom = insets.bottom + 10;
+  const barBottom = tabBarInset(insets.bottom);
   const contentTop = insets.top + 12;
-  const contentBottom = barBottom + SEARCH_PILL_HEIGHT + 24;
+  const contentBottom = barBottom + SEARCH_HUD_HEIGHT + 20;
 
   const keyboard = useAnimatedKeyboard();
   const barStyle = useAnimatedStyle(() => ({
@@ -240,77 +238,36 @@ function Search() {
         <EdgeFeathers topHeight={contentTop} bottomHeight={contentBottom} />
       </GlassBackground>
 
-      <Animated.View style={[styles.bar, { bottom: barBottom }, barStyle]}>
-        <Animated.View style={[styles.fill, pillSquish]}>
-          <Pressable onPress={() => inputRef.current?.focus()} disabled={selecting}>
-            <SearchPill swapped={selecting} swap={<SelectionActions style={styles.fill} />}>
-              <TextInput
-                ref={inputRef}
-                autoFocus
-                value={query}
-                onChangeText={setQuery}
-                placeholder={SEARCH_PLACEHOLDER}
-                placeholderTextColor={colors.textMuted}
-                returnKeyType="search"
-                autoCorrect={false}
-                style={searchPillText.input}
-              />
-              {query.length > 0 ? (
-                <Pressable onPress={clear} hitSlop={10} accessibilityLabel="Clear search">
-                  <CloseIcon color={colors.textSecondary} size={15} />
-                </Pressable>
-              ) : (
-                <Pressable
-                  onPress={openScanner}
-                  hitSlop={10}
-                  accessibilityLabel="Scan card with camera"
-                >
-                  <ScanFrameIcon color={colors.textSecondary} size={18} />
-                </Pressable>
-              )}
-            </SearchPill>
-          </Pressable>
-        </Animated.View>
-
-        <Animated.View style={filterSquish}>
-          <Pressable
-            onPress={selecting ? clearSelection : openFilters}
-            hitSlop={8}
-            accessibilityLabel={
-              selecting
-                ? 'Cancel selection'
-                : filterCount > 0
-                  ? `Filters and sort, ${filterCount} on`
-                  : 'Filters and sort'
-            }
-          >
-            <LiquidGlass
-              interactive
-              active={refined && !selecting}
-              radius={radii.pill}
-              contentStyle={styles.circle}
+      <Animated.View pointerEvents="box-none" style={[styles.bar, { bottom: barBottom }, barStyle]}>
+        <SearchHud
+          inputRef={inputRef}
+          autoFocus
+          query={query}
+          onChangeQuery={setQuery}
+          placeholder="Cards, sets, numbers, artists"
+          emptyAccessory={
+            <Pressable
+              onPress={openScanner}
+              hitSlop={10}
+              accessibilityLabel="Scan card with camera"
             >
-              <HudLayer shown={!selecting}>
-                <FilterIcon color={refined ? colors.text : colors.textSecondary} size={18} />
-              </HudLayer>
-              <HudLayer shown={selecting} style={styles.circleOverlay}>
-                <CloseIcon color={colors.text} size={17} />
-              </HudLayer>
-            </LiquidGlass>
-          </Pressable>
-        </Animated.View>
+              <ScanFrameIcon color={colors.textSecondary} size={18} />
+            </Pressable>
+          }
+          filterCount={filterCount}
+          onOpenFilters={openFilters}
+          sort={{ clearable: true, value: sort, onChange: setSort }}
+          sortCustomized={sort !== null}
+          sorting={sorting}
+          onToggleSort={toggleSort}
+        />
       </Animated.View>
       <FilterSheet
         visible={filtersOpen}
         sections={filterSections}
         filters={filters}
         countFor={countFor}
-        sort={sort}
-        bestMatch
-        onApply={(nextFilters, nextSort) => {
-          setFilters(nextFilters);
-          setSort(nextSort);
-        }}
+        onApply={setFilters}
         onClose={() => setFiltersOpen(false)}
       />
     </GlassScope>
@@ -353,21 +310,7 @@ const styles = StyleSheet.create({
   },
   bar: {
     position: 'absolute',
-    left: 14,
-    right: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  circle: {
-    width: SEARCH_PILL_HEIGHT,
-    height: SEARCH_PILL_HEIGHT,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  circleOverlay: {
-    ...StyleSheet.absoluteFill,
-    alignItems: 'center',
-    justifyContent: 'center',
+    left: 0,
+    right: 0,
   },
 });

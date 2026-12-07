@@ -8,7 +8,7 @@ import Animated, { useAnimatedStyle, useEvent, useSharedValue } from 'react-nati
 import { CardGrid } from '../components/card/CardGrid';
 import { cardThumbUri } from '../services/cards';
 import { CollectionHeader, HEADER_HEIGHT } from '../components/collection/CollectionHeader';
-import { CollectionsSheet, type CollectionTotals } from '../components/collection/CollectionsSheet';
+import { CollectionsSheet } from '../components/collection/CollectionsSheet';
 import { CollectionIcon } from '../components/collection/CollectionIcon';
 import { useSaveActions } from '../components/collection/useSaveActions';
 import { useSelection, useSelectionActions } from '../components/selection/CardSelection';
@@ -27,6 +27,11 @@ import { colors, fonts } from '../ui/theme';
 const LIVE_PAGE_RADIUS = 2;
 
 const AnimatedPagerView = Animated.createAnimatedComponent(PagerView);
+
+interface CollectionTotals {
+  valueCents: number;
+  count: number;
+}
 
 /** Every collection side by side: swipe between them under a slim title rail */
 export function CollectionsScreen() {
@@ -134,7 +139,6 @@ export function CollectionsScreen() {
       presentSheet((close) => (
         <CollectionsSheet
           currentId={current.id}
-          totals={totals}
           onSelect={(id) => {
             close();
             setFocusId(id);
@@ -143,7 +147,7 @@ export function CollectionsScreen() {
           onClose={close}
         />
       )),
-    [current.id, presentSheet, totals]
+    [current.id, presentSheet]
   );
   useTabAction(openList);
 

@@ -3,45 +3,68 @@ import { parseCardSort, type CardSort } from '../stores/preferencesStore';
 import { getPrimaryPriceCents } from './prices';
 import { getRarityRank } from './rarity';
 
-function parseCardNumber(num: string): [number, string] {
-  const match = /^(\d+)(.*)$/.exec(num.trim());
-  if (!match) return [Number.MAX_SAFE_INTEGER, num];
-  return [Number(match[1]), match[2] ?? ''];
+interface SortKeys {
+  card: CardSummary;
+  price: number | null;
+  rarity: number;
+  setRank: number;
+  number: number;
+  numberSuffix: string;
 }
 
-function compareNumbers(a: CardSummary, b: CardSummary): number {
-  const [na, sa] = parseCardNumber(a.number);
-  const [nb, sb] = parseCardNumber(b.number);
-  return na !== nb ? na - nb : sa.localeCompare(sb);
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** Orders cards by a sort, falling back to set number */
-export function compareCards(
-  a: CardSummary,
-  b: CardSummary,
+function sortKeys(
+  card: CardSummary,
+  pricesByCard: Record<string, Record<string, number>> | undefined,
+  setRank: ((setId: string) => number) | undefined
+): SortKeys {
+  const match = /^(\d+)(.*)$/.exec(card.number.trim());
+  return {
+    card,
+    price: getPrimaryPriceCents(pricesByCard?.[card.id]),
+    rarity: getRarityRank(card.rarity),
+    setRank: setRank?.(card.setId) ?? 0,
+    number: match ? Number(match[1]) : Number.MAX_SAFE_INTEGER,
+    numberSuffix: match ? match[2]! : card.number,
+  };
+}
+
+/**
+ * Cards in a sort's order, falling back to catalog order: by `setRank` (newest set lowest), then
+ * set number. Each card's keys are read once up front rather than on every comparison.
+ */
+export function sortCards(
+  cards: readonly CardSummary[],
   sort: CardSort,
-  pricesByCard?: Record<string, Record<string, number>>
-): number {
+  pricesByCard?: Record<string, Record<string, number>>,
+  setRank?: (setId: string) => number
+): CardSummary[] {
   const { key, direction } = parseCardSort(sort);
   const sign = direction === 'asc' ? 1 : -1;
-  if (key === 'price') {
-    const pa = getPrimaryPriceCents(pricesByCard?.[a.id]);
-    const pb = getPrimaryPriceCents(pricesByCard?.[b.id]);
-    if (pa == null || pb == null) {
-      if (pa != null) return -1;
-      if (pb != null) return 1;
-    } else if (pa !== pb) {
-      return (pa - pb) * sign;
+  const byNumber = (a: SortKeys, b: SortKeys) => {
+    if (a.setRank !== b.setRank) return a.setRank - b.setRank;
+    if (a.number !== b.number) return a.number - b.number;
+    return compareText(a.numberSuffix, b.numberSuffix);
+  };
+
+  const compare = (a: SortKeys, b: SortKeys): number => {
+    if (key === 'price') {
+      if (a.price == null || b.price == null) {
+        if (a.price != null) return -1;
+        if (b.price != null) return 1;
+      } else if (a.price !== b.price) {
+        return (a.price - b.price) * sign;
+      }
     }
-  }
-  if (key === 'rarity') {
-    const diff = getRarityRank(a.rarity) - getRarityRank(b.rarity);
-    if (diff !== 0) return diff * sign;
-  }
-  if (key === 'name') {
-    const diff = a.name.localeCompare(b.name);
-    if (diff !== 0) return diff * sign;
-  }
-  const numberDiff = compareNumbers(a, b);
-  return key === 'number' ? numberDiff * sign : numberDiff;
+    if (key === 'rarity' && a.rarity !== b.rarity) return (a.rarity - b.rarity) * sign;
+    return key === 'number' ? byNumber(a, b) * sign : byNumber(a, b);
+  };
+
+  return cards
+    .map((card) => sortKeys(card, pricesByCard, setRank))
+    .sort(compare)
+    .map((keys) => keys.card);
 }

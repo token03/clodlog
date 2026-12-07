@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { mmkvStorage } from './mmkvStorage';
 
-export type SortKey = 'number' | 'price' | 'rarity' | 'name';
+export type SortKey = 'price' | 'number' | 'rarity';
 export type SortDirection = 'asc' | 'desc';
 export type CardSort = `${SortKey}-${SortDirection}`;
 
@@ -25,6 +25,16 @@ export const usePreferences = create<PreferencesState>()(
       cardSort: DEFAULT_CARD_SORT,
       setCardSort: (cardSort) => set({ cardSort }),
     }),
-    { name: 'preferences', storage: mmkvStorage('clodlog-preferences') }
+    {
+      name: 'preferences',
+      storage: mmkvStorage('clodlog-preferences'),
+      version: 1,
+      migrate: (persisted) => {
+        const state = persisted as PreferencesState;
+        return state.cardSort.startsWith('name-')
+          ? { ...state, cardSort: DEFAULT_CARD_SORT }
+          : state;
+      },
+    }
   )
 );

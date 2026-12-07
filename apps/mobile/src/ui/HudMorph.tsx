@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -15,7 +15,8 @@ export const HUD_GAP = 10;
 
 /**
  * One state of a HUD segment. Stack several inside the same glass and show one at a time:
- * the glass stays put while its contents dissolve into the next state.
+ * the glass stays put while its contents dissolve into the next state. Contents mount the first
+ * time they're shown, so states nobody opens cost nothing.
  */
 export function HudLayer({
   shown,
@@ -26,6 +27,9 @@ export function HudLayer({
   style?: StyleProp<ViewStyle>;
   children: ReactNode;
 }) {
+  const [everShown, setEverShown] = useState(shown);
+  if (shown && !everShown) setEverShown(true);
+
   return (
     <Animated.View
       pointerEvents={shown ? 'box-none' : 'none'}
@@ -41,7 +45,7 @@ export function HudLayer({
         },
       ]}
     >
-      {children}
+      {everShown ? children : null}
     </Animated.View>
   );
 }

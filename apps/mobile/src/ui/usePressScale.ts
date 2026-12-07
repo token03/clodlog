@@ -13,7 +13,7 @@ const MIN_PRESSED_MS = 110;
  * Press-in and press-out are worklets, so gestures can drive the scale on the UI thread. A quick
  * tap still holds the pressed scale long enough to be seen.
  */
-export function usePressScale(pressedScale: number) {
+export function usePressSpring(pressedScale: number) {
   const scale = useSharedValue(1);
   const pressedAt = useSharedValue(0);
 
@@ -29,9 +29,13 @@ export function usePressScale(pressedScale: number) {
     scale.value = withDelay(Math.max(0, MIN_PRESSED_MS - heldMs), withSpring(1, PRESS_SPRING));
   }, [pressedAt, scale]);
 
+  return { onPressIn, onPressOut, scale };
+}
+
+export function usePressScale(pressedScale: number) {
+  const { onPressIn, onPressOut, scale } = usePressSpring(pressedScale);
   const style = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
   }));
-
   return { onPressIn, onPressOut, style };
 }

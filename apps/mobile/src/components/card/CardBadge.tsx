@@ -1,8 +1,7 @@
 import { memo } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { formatPrice } from '../../services/prices';
 import { useCardPrimaryCollection } from '../../stores/collectionStore';
-import { GlassPanel } from '../../ui/LiquidGlass';
 import { colors, fonts, radii } from '../../ui/theme';
 import { CollectionIcon } from '../collection/CollectionIcon';
 
@@ -26,11 +25,7 @@ export const CardBadge = memo(function CardBadge({
   const iconOnly = Boolean(visibleBadge && !priceLabel);
 
   return (
-    <GlassPanel
-      radius={radii.pill}
-      style={styles.chip}
-      contentStyle={[styles.fill, iconOnly && styles.iconOnly]}
-    >
+    <View style={[styles.chip, iconOnly && styles.iconOnly]}>
       {visibleBadge ? (
         <CollectionIcon name={visibleBadge.icon} color={visibleBadge.color} size={11.5} />
       ) : null}
@@ -39,7 +34,7 @@ export const CardBadge = memo(function CardBadge({
           {priceLabel}
         </Text>
       ) : null}
-    </GlassPanel>
+    </View>
   );
 });
 
@@ -48,8 +43,11 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 4,
     bottom: 4,
-  },
-  fill: {
+    borderRadius: radii.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderTopColor: 'rgba(255, 255, 255, 0.3)',
+    borderLeftColor: 'rgba(255, 255, 255, 0.2)',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,

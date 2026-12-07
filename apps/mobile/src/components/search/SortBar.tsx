@@ -13,26 +13,11 @@ import { colors, fonts, radii } from '../../ui/theme';
 
 const SORT_KEYS: readonly { key: SortKey; glyph: string; name: string; first: SortDirection }[] = [
   { key: 'price', glyph: '$', name: 'Price', first: 'desc' },
+  { key: 'number', glyph: '#', name: 'Set order', first: 'asc' },
   { key: 'rarity', glyph: '✦', name: 'Rarity', first: 'desc' },
-  { key: 'number', glyph: '#', name: 'Number', first: 'asc' },
-  { key: 'name', glyph: 'Aa', name: 'Name', first: 'asc' },
 ];
 
-const DIRECTION_NAMES: Record<SortKey, Record<SortDirection, string>> = {
-  price: { desc: 'Highest price', asc: 'Lowest price' },
-  rarity: { desc: 'Rarest first', asc: 'Commonest first' },
-  number: { asc: 'Set order', desc: 'Reverse set order' },
-  name: { asc: 'A–Z', desc: 'Z–A' },
-};
-
-/** A sort in words, with no sort read as search relevance */
-export function describeSort(sort: CardSort | null): string {
-  if (!sort) return 'Best match';
-  const { key, direction } = parseCardSort(sort);
-  return DIRECTION_NAMES[key][direction];
-}
-
-type SortBarProps = { style?: StyleProp<ViewStyle> } & (
+export type SortBarProps = { style?: StyleProp<ViewStyle> } & (
   | { clearable?: false; value: CardSort; onChange: (sort: CardSort) => void }
   | { clearable: true; value: CardSort | null; onChange: (sort: CardSort | null) => void }
 );

@@ -4,8 +4,13 @@ import type { CollectionIconName } from '../../stores/collectionStore';
 import { hapticSelect, hapticTap } from '../../ui/haptics';
 import { TrashIcon } from '../../ui/Icons';
 import { colors, fonts, radii } from '../../ui/theme';
-import { CollectionIcon, DEFAULT_ICON_COLORS, IconPicker, PICKABLE_ICONS } from './CollectionIcon';
-import { hexToRgba } from './CollectionTile';
+import {
+  CollectionIcon,
+  DEFAULT_ICON_COLORS,
+  hexToRgba,
+  IconPicker,
+  PICKABLE_ICONS,
+} from './CollectionIcon';
 
 const DISARM_MS = 2400;
 

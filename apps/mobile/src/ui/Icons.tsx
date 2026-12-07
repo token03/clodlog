@@ -256,3 +256,25 @@ export function MoreIcon({ color = '#F8FAFC', size = 16 }: IconProps) {
   );
 }
 
+
+export function PencilIcon({ color = '#F8FAFC', size = 16 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M14.6 5.8L18.2 9.4M4.8 19.2L5.6 15.4L15.9 5.1C16.6 4.4 17.7 4.4 18.4 5.1L18.9 5.6C19.6 6.3 19.6 7.4 18.9 8.1L8.6 18.4L4.8 19.2Z"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function GripIcon({ color = '#F8FAFC', size = 16 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M5 9H19M5 15H19" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+    </Svg>
+  );
+}

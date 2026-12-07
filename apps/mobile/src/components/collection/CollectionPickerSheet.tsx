@@ -1,6 +1,7 @@
 import { memo, useMemo, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
-import { Pressable, ScrollView } from 'react-native-gesture-handler';
+import { Pressable } from 'react-native-gesture-handler';
+import Animated from 'react-native-reanimated';
 import {
   isDefaultCollection,
   useCollectionStore,
@@ -8,19 +9,14 @@ import {
   type CollectionIconName,
   type SaveableCard,
 } from '../../stores/collectionStore';
-import { GlassSheet } from '../../ui/GlassSheet';
+import { GlassSheet, useSheetScroll } from '../../ui/GlassSheet';
 import { hapticSelect } from '../../ui/haptics';
 import { CloseIcon, PlusIcon, SearchIcon } from '../../ui/Icons';
 import { colors, fonts, radii } from '../../ui/theme';
 import { CollectionForm } from './CollectionForm';
-import {
-  COLLECTION_GRID_GAP,
-  COLLECTION_TILE_HEIGHT,
-  CollectionTile,
-  NewCollectionTile,
-} from './CollectionTile';
+import { CollectionCheck, CollectionRow, NewCollectionRow } from './CollectionRow';
 
-/** Toggles one or many cards in custom collections using the same tinted glass grid as CollectionsSheet */
+/** Toggles one or many cards in custom collections, as the same rows as CollectionsSheet */
 export function CollectionPickerSheet({
   cards,
   onClose,
@@ -29,11 +25,11 @@ export function CollectionPickerSheet({
   onClose: () => void;
 }) {
   const collections = useCollectionStore((s) => s.collections);
-  const cardsById = useCollectionStore((s) => s.cards);
   const createCollection = useCollectionStore((s) => s.createCollection);
   const addCards = useCollectionStore((s) => s.addCards);
 
   const [query, setQuery] = useState('');
+  const { scrollOffset, scrollProps } = useSheetScroll();
   const [creating, setCreating] = useState(false);
   const [cardIds] = useState(() => new Set(cards.map((card) => card.id)));
 
@@ -55,7 +51,8 @@ export function CollectionPickerSheet({
 
   /** Collections already holding the selection lead, ranked once so tiles stay put as they are toggled */
   const [leadingIds] = useState(
-    () => new Set([...heldCounts].flatMap(([collectionId, held]) => (held > 0 ? [collectionId] : [])))
+    () =>
+      new Set([...heldCounts].flatMap(([collectionId, held]) => (held > 0 ? [collectionId] : [])))
   );
 
   const sortedAndFiltered = useMemo(() => {
@@ -95,7 +92,13 @@ export function CollectionPickerSheet({
       : 'Collections';
 
   return (
-    <GlassSheet visible title={title} maxHeightRatio={0.58} onClose={onClose}>
+    <GlassSheet
+      visible
+      title={title}
+      maxHeightRatio={0.58}
+      scrollOffset={scrollOffset}
+      onClose={onClose}
+    >
       {showCreateForm ? (
         <CollectionForm
           initialName={trimmedQuery}
@@ -119,7 +122,11 @@ export function CollectionPickerSheet({
                 style={styles.searchInput}
               />
               {query.length > 0 ? (
-                <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search">
+                <Pressable
+                  onPress={() => setQuery('')}
+                  hitSlop={8}
+                  accessibilityLabel="Clear search"
+                >
                   <CloseIcon color={colors.textMuted} size={14} />
                 </Pressable>
               ) : null}
@@ -141,53 +148,47 @@ export function CollectionPickerSheet({
             </Pressable>
           ) : null}
 
-          <ScrollView
+          <Animated.ScrollView
+            {...scrollProps}
             style={styles.list}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <View style={styles.grid}>
-              {sortedAndFiltered.map((collection) => (
-                <PickerTile
-                  key={collection.id}
-                  collection={collection}
-                  cards={cards}
-                  cardsById={cardsById}
-                  held={heldCounts.get(collection.id) ?? 0}
-                />
-              ))}
+            {sortedAndFiltered.map((collection) => (
+              <PickerRow
+                key={collection.id}
+                collection={collection}
+                cards={cards}
+                held={heldCounts.get(collection.id) ?? 0}
+              />
+            ))}
 
-              {!trimmedQuery ? (
-                <View style={styles.cell}>
-                  <NewCollectionTile
-                    onPress={() => {
-                      hapticSelect();
-                      setCreating(true);
-                    }}
-                  />
-                </View>
-              ) : null}
+            {!trimmedQuery ? (
+              <NewCollectionRow
+                onPress={() => {
+                  hapticSelect();
+                  setCreating(true);
+                }}
+              />
+            ) : null}
 
-              {trimmedQuery && sortedAndFiltered.length === 0 ? (
-                <Text style={styles.noMatches}>No matching collections</Text>
-              ) : null}
-            </View>
-          </ScrollView>
+            {trimmedQuery && sortedAndFiltered.length === 0 ? (
+              <Text style={styles.noMatches}>No matching collections</Text>
+            ) : null}
+          </Animated.ScrollView>
         </>
       )}
     </GlassSheet>
   );
 }
 
-const PickerTile = memo(function PickerTile({
+const PickerRow = memo(function PickerRow({
   collection,
   cards,
-  cardsById,
   held,
 }: {
   collection: Collection;
   cards: SaveableCard[];
-  cardsById: Record<string, SaveableCard>;
   /** How many of `cards` the collection already holds */
   held: number;
 }) {
@@ -197,14 +198,23 @@ const PickerTile = memo(function PickerTile({
 
   const toggle = () => {
     hapticSelect();
-    if (checkState === 'all') removeCards(cards.map((card) => card.id), collection.id);
+    if (checkState === 'all')
+      removeCards(
+        cards.map((card) => card.id),
+        collection.id
+      );
     else addCards(cards, collection.id);
   };
 
   return (
-    <View style={styles.cell}>
-      <CollectionTile collection={collection} cardsById={cardsById} checkState={checkState} onPress={toggle} />
-    </View>
+    <CollectionRow
+      collection={collection}
+      accessibilityState={{
+        checked: checkState === 'all' ? true : checkState === 'some' ? 'mixed' : false,
+      }}
+      onPress={toggle}
+      trailing={<CollectionCheck state={checkState} />}
+    />
   );
 });
 
@@ -249,21 +259,9 @@ const styles = StyleSheet.create({
   list: {
     flexGrow: 0,
     flexShrink: 1,
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    rowGap: COLLECTION_GRID_GAP,
-    marginHorizontal: -COLLECTION_GRID_GAP / 2,
-    paddingBottom: 6,
-  },
-  cell: {
-    width: '50%',
-    height: COLLECTION_TILE_HEIGHT,
-    paddingHorizontal: COLLECTION_GRID_GAP / 2,
+    marginHorizontal: -8,
   },
   noMatches: {
-    width: '100%',
     fontFamily: fonts.regular,
     fontSize: 13,
     color: colors.textMuted,

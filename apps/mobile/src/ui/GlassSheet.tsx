@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
 import {
   BackHandler,
   Keyboard,
@@ -18,11 +18,13 @@ import Animated, {
   runOnJS,
   SlideInDown,
   useAnimatedKeyboard,
+  useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
   type ExitAnimationsValues,
   type LayoutAnimation,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -55,6 +57,41 @@ export function useSheetBottomPadding(): number {
 /** Glass kept below the screen edge so an upward rubber-band stretch never shows a gap */
 const SKIRT = 48;
 
+/** Downward travel that commits a touch to dragging the sheet rather than its content */
+const DRAG_SLOP = 8;
+
+type DismissGesture = ReturnType<typeof Gesture.Pan>;
+
+const DismissGestureContext = createContext<DismissGesture | null>(null);
+
+/** The sheet's drag-to-dismiss gesture, for content gestures that must win over it */
+export function useSheetDismissGesture(): DismissGesture {
+  const gesture = useContext(DismissGestureContext);
+  if (!gesture) throw new Error('useSheetDismissGesture must be used inside a GlassSheet');
+  return gesture;
+}
+
+/**
+ * Tracks a sheet's scrolling content: spread `scrollProps` on its Animated scroll view and pass
+ * `scrollOffset` to the GlassSheet. A drag down from the top then moves the sheet instead of
+ * overscrolling, as native sheets do.
+ */
+export function useSheetScroll() {
+  const scrollOffset = useSharedValue(0);
+  const onScroll = useAnimatedScrollHandler((e) => {
+    scrollOffset.value = e.contentOffset.y;
+  });
+  return {
+    scrollOffset,
+    scrollProps: {
+      onScroll,
+      scrollEventThrottle: 16,
+      bounces: false,
+      overScrollMode: 'never',
+    },
+  } as const;
+}
+
 const sheetEntering = SlideInDown.springify()
   .stiffness(SHEET_SPRING.stiffness)
   .damping(SHEET_SPRING.damping)
@@ -71,6 +108,8 @@ export interface GlassSheetProps {
   floatingHeader?: boolean;
   /** Controls floating over the bottom of the content, which pads its bottom to scroll clear */
   footer?: ReactNode;
+  /** From {@link useSheetScroll}, when the content scrolls */
+  scrollOffset?: SharedValue<number>;
   children: ReactNode;
 }
 
@@ -82,6 +121,7 @@ export function GlassSheet({
   maxHeightRatio = 0.74,
   floatingHeader = false,
   footer,
+  scrollOffset,
   children,
 }: GlassSheetProps) {
   const { height: windowHeight } = useWindowDimensions();
@@ -89,6 +129,8 @@ export function GlassSheet({
   const dragOrigin = useSharedValue(0);
   const releaseVelocity = useSharedValue(0);
   const sheetHeight = useSharedValue(windowHeight);
+  const touchStartX = useSharedValue(0);
+  const touchStartY = useSharedValue(0);
   const keyboard = useAnimatedKeyboard();
   const maxHeight = Math.round(windowHeight * maxHeightRatio);
   const bottomPadding = useSheetBottomPadding() + SKIRT;
@@ -108,7 +150,21 @@ export function GlassSheet({
   const panToDismiss = useMemo(
     () =>
       Gesture.Pan()
-        .activeOffsetY([-8, 8])
+        .manualActivation(true)
+        .onTouchesDown((e) => {
+          touchStartX.value = e.allTouches[0]!.absoluteX;
+          touchStartY.value = e.allTouches[0]!.absoluteY;
+        })
+        .onTouchesMove((e, state) => {
+          const dx = e.allTouches[0]!.absoluteX - touchStartX.value;
+          const dy = e.allTouches[0]!.absoluteY - touchStartY.value;
+          if (Math.abs(dx) > DRAG_SLOP && Math.abs(dx) > Math.abs(dy)) state.fail();
+          else if (dy < -DRAG_SLOP) state.fail();
+          else if (dy > DRAG_SLOP) {
+            if ((scrollOffset?.value ?? 0) <= 0) state.activate();
+            else state.fail();
+          }
+        })
         .onBegin(() => {
           cancelAnimation(dragY);
         })
@@ -129,7 +185,16 @@ export function GlassSheet({
         .onFinalize((_, success) => {
           if (!success) dragY.value = withSpring(0, SHEET_SPRING);
         }),
-    [dragOrigin, dragY, onClose, releaseVelocity, sheetHeight]
+    [
+      dragOrigin,
+      dragY,
+      onClose,
+      releaseVelocity,
+      scrollOffset,
+      sheetHeight,
+      touchStartX,
+      touchStartY,
+    ]
   );
 
   const sheetExiting = (values: ExitAnimationsValues): LayoutAnimation => {
@@ -173,27 +238,27 @@ export function GlassSheet({
       </Animated.View>
 
       <Animated.View entering={sheetEntering} exiting={sheetExiting} style={styles.sheetAnchor}>
-        <Animated.View
-          style={dragStyle}
-          onLayout={(e) => {
-            sheetHeight.value = e.nativeEvent.layout.height - SKIRT;
-          }}
-        >
-          <LiquidGlass
-            surface="sheet"
-            radius={radii.sheet}
-            topRadiusOnly
-            style={{ maxHeight: maxHeight + SKIRT }}
-            contentStyle={[
-              styles.sheetInner,
-              floatingHeader && styles.sheetInnerFloating,
-              {
-                maxHeight: maxHeight + SKIRT,
-                paddingBottom: footer ? 0 : bottomPadding,
-              },
-            ]}
+        <GestureDetector gesture={panToDismiss}>
+          <Animated.View
+            style={dragStyle}
+            onLayout={(e) => {
+              sheetHeight.value = e.nativeEvent.layout.height - SKIRT;
+            }}
           >
-            <GestureDetector gesture={panToDismiss}>
+            <LiquidGlass
+              surface="sheet"
+              radius={radii.sheet}
+              topRadiusOnly
+              style={{ maxHeight: maxHeight + SKIRT }}
+              contentStyle={[
+                styles.sheetInner,
+                floatingHeader && styles.sheetInnerFloating,
+                {
+                  maxHeight: maxHeight + SKIRT,
+                  paddingBottom: footer ? 0 : bottomPadding,
+                },
+              ]}
+            >
               <View style={floatingHeader ? styles.floatingHeader : styles.handleZone}>
                 {floatingHeader ? (
                   <LinearGradient
@@ -212,34 +277,38 @@ export function GlassSheet({
                 >
                   <View style={styles.handleBar} />
                 </Pressable>
-                <View style={styles.headerRow}>
-                  <View style={styles.titleDragArea}>
-                    <Text style={styles.title} numberOfLines={1}>
-                      {title ?? ''}
-                    </Text>
+                {title || accessory ? (
+                  <View style={styles.headerRow}>
+                    <View style={styles.titleDragArea}>
+                      <Text style={styles.title} numberOfLines={1}>
+                        {title}
+                      </Text>
+                    </View>
+                    {accessory}
                   </View>
-                  {accessory}
-                </View>
+                ) : null}
               </View>
-            </GestureDetector>
 
-            {footer ? <View style={styles.footerContent}>{children}</View> : children}
-            {footer ? (
-              <View
-                style={[styles.floatingFooter, { paddingBottom: bottomPadding }]}
-                pointerEvents="box-none"
-              >
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={FOOTER_FEATHER}
-                  locations={[0, 0.42, 1]}
-                  style={StyleSheet.absoluteFill}
-                />
-                {footer}
-              </View>
-            ) : null}
-          </LiquidGlass>
-        </Animated.View>
+              <DismissGestureContext.Provider value={panToDismiss}>
+                {footer ? <View style={styles.footerContent}>{children}</View> : children}
+              </DismissGestureContext.Provider>
+              {footer ? (
+                <View
+                  style={[styles.floatingFooter, { paddingBottom: bottomPadding }]}
+                  pointerEvents="box-none"
+                >
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={FOOTER_FEATHER}
+                    locations={[0, 0.42, 1]}
+                    style={StyleSheet.absoluteFill}
+                  />
+                  {footer}
+                </View>
+              ) : null}
+            </LiquidGlass>
+          </Animated.View>
+        </GestureDetector>
       </Animated.View>
     </View>
   );

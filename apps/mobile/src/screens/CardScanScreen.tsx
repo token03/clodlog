@@ -24,7 +24,7 @@ import {
 import { useTextRecognition } from 'react-native-vision-camera-ocr-plus';
 import { scheduleOnRN } from 'react-native-worklets';
 import { Image as ExpoImage } from 'expo-image';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   Easing,
@@ -151,6 +151,7 @@ export function CardScanScreen() {
   const stableHitsRef = useRef(0);
   const missStreakRef = useRef(0);
   const lastQuadRef = useRef<number[] | null>(null);
+  const lastOpenedRef = useRef<string | null>(null);
   const trackerRef = useRef(new TemporalConsensusTracker());
   const screenDimsRef = useRef({ width: screenWidth, height: screenHeight, idleQuad });
   screenDimsRef.current = { width: screenWidth, height: screenHeight, idleQuad };
@@ -163,7 +164,39 @@ export function CardScanScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [torchOn, setTorchOn] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [focused, setFocused] = useState(true);
   const [candidates, setCandidates] = useState<CardScanMatch[]>([]);
+
+  const resumeScanning = useCallback(() => {
+    lockedRef.current = false;
+    isTrackingRef.current = false;
+    stableHitsRef.current = 0;
+    missStreakRef.current = 0;
+    lastQuadRef.current = null;
+    trackerRef.current.reset();
+    tracking.value = 0;
+    progress.value = 0;
+    lockAnim.value = 0;
+    const [x0, y0, x1, y1, x2, y2, x3, y3] = screenDimsRef.current.idleQuad;
+    tlX.value = x0!;
+    tlY.value = y0!;
+    trX.value = x1!;
+    trY.value = y1!;
+    brX.value = x2!;
+    brY.value = y2!;
+    blX.value = x3!;
+    blY.value = y3!;
+    setCandidates([]);
+    setLocked(false);
+  }, [tracking, progress, lockAnim, tlX, tlY, trX, trY, brX, brY, blX, blY]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      if (lockedRef.current) resumeScanning();
+      return () => setFocused(false);
+    }, [resumeScanning])
+  );
 
   // Keep idle reticle aligned on layout/orientation updates while not tracking
   useEffect(() => {
@@ -272,6 +305,7 @@ export function CardScanScreen() {
     (match: CardScanMatch) => {
       if (lockedRef.current) return;
       lockedRef.current = true;
+      lastOpenedRef.current = match.cardId;
       setLocked(true);
       tracking.value = withTiming(1, { duration: 100 });
       progress.value = withTiming(1, { duration: 100 });
@@ -282,7 +316,7 @@ export function CardScanScreen() {
       hapticSuccess();
       setTimeout(() => {
         if (!mountedRef.current) return;
-        router.replace({
+        router.push({
           pathname: '/card/[id]',
           params: { id: match.cardId, thumb: match.thumb },
         });
@@ -339,6 +373,7 @@ export function CardScanScreen() {
       const { width: sw, height: sh } = screenDimsRef.current;
 
       if (payload.present < DETECT_THRESHOLD || !payload.corners || !payload.embedding) {
+        lastOpenedRef.current = null;
         stableHitsRef.current = 0;
         missStreakRef.current += 1;
         if (missStreakRef.current >= MISS_HIDE_FRAMES) {
@@ -476,7 +511,7 @@ export function CardScanScreen() {
         );
       }
 
-      if (consensus.lockedMatch) {
+      if (consensus.lockedMatch && consensus.lockedMatch.cardId !== lastOpenedRef.current) {
         openMatch(consensus.lockedMatch);
       }
     },
@@ -769,9 +804,9 @@ export function CardScanScreen() {
           style={StyleSheet.absoluteFill}
           device={device}
           outputs={outputs}
-          isActive={!locked}
+          isActive={focused && !locked}
           resizeMode="cover"
-          torchMode={cameraReady && device.hasTorch && torchOn ? 'on' : undefined}
+          torchMode={cameraReady && device.hasTorch ? (torchOn ? 'on' : 'off') : undefined}
           allowHapticsAndSystemSoundsPlayback
           enableNativeTapToFocusGesture
           onPreviewStarted={() => setCameraReady(true)}
@@ -791,7 +826,7 @@ export function CardScanScreen() {
 
       {/* Top controls */}
       <View pointerEvents="box-none" style={[styles.topBar, { top: topBarTop }]}>
-        <Pressable onPress={() => router.back()} hitSlop={8} accessibilityLabel="Close scanner">
+        <Pressable onPress={handleClose} hitSlop={8} accessibilityLabel="Close scanner">
           <LiquidGlass interactive radius={radii.pill} contentStyle={styles.circleBtn}>
             <CloseIcon color={colors.text} size={17} />
           </LiquidGlass>

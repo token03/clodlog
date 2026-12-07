@@ -1,17 +1,31 @@
-import { memo, useCallback, useMemo } from 'react';
-import { StyleSheet } from 'react-native';
+import { memo, useCallback, useEffect, useMemo } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Image } from 'expo-image';
-import Animated, { runOnJS } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { radii } from '../../ui/theme';
-import { usePressScale } from '../../ui/usePressScale';
-import { useIsSelecting, useSelectablePress } from '../selection/CardSelection';
-import { SelectableFrame } from '../selection/SelectableFrame';
+import { usePressSpring } from '../../ui/usePressScale';
+import {
+  useIsSelecting,
+  useSelectablePress,
+  useSelectingProgress,
+  useSelection,
+} from '../selection/CardSelection';
+import { SelectionMark } from '../selection/SelectionMark';
 import { CardBadge } from './CardBadge';
 import { useWarmCard } from './useWarmCard';
 
 const TAP_SLOP = 10;
 const HIT_SLOP = 6;
+const SELECTED_SCALE = 0.93;
+const UNSELECTED_OPACITY = 0.58;
+const PICK_TIMING = { duration: 160, easing: Easing.out(Easing.quad) };
 
 interface CardThumbnailProps {
   cardId: string;
@@ -21,6 +35,11 @@ interface CardThumbnailProps {
   onPressCard: (cardId: string, uri: string) => void;
 }
 
+/**
+ * One animated view carries the press scale and the selection look: unselected cards dim while
+ * selecting, selected ones shrink into a rim and a check. Selecting progress is shared, so
+ * entering or leaving selection re-renders no cards.
+ */
 export const CardThumbnail = memo(function CardThumbnail({
   cardId,
   uri,
@@ -28,9 +47,16 @@ export const CardThumbnail = memo(function CardThumbnail({
   showSaved,
   onPressCard,
 }: CardThumbnailProps) {
-  const press = usePressScale(0.955);
+  const { onPressIn, onPressOut, scale } = usePressSpring(0.955);
   const warmCard = useWarmCard(cardId);
   const isSelecting = useIsSelecting();
+  const selecting = useSelectingProgress();
+  const selected = useSelection((s) => s.ids.has(cardId));
+  const picked = useSharedValue(selected ? 1 : 0);
+
+  useEffect(() => {
+    picked.value = withTiming(selected ? 1 : 0, PICK_TIMING);
+  }, [picked, selected]);
 
   const warmUnlessSelecting = useCallback(() => {
     if (!isSelecting()) warmCard();
@@ -38,7 +64,6 @@ export const CardThumbnail = memo(function CardThumbnail({
 
   const open = useCallback(() => onPressCard(cardId, uri), [cardId, uri, onPressCard]);
   const { onPress, onLongPress, delayLongPress } = useSelectablePress(cardId, open);
-  const { onPressIn, onPressOut } = press;
 
   const gesture = useMemo(() => {
     const tap = Gesture.Tap()
@@ -64,37 +89,41 @@ export const CardThumbnail = memo(function CardThumbnail({
     return Gesture.Exclusive(hold, tap);
   }, [delayLongPress, onLongPress, onPress, onPressIn, onPressOut, warmUnlessSelecting]);
 
+  const cardStyle = useAnimatedStyle(() => ({
+    opacity: 1 - selecting.value * (1 - picked.value) * (1 - UNSELECTED_OPACITY),
+    transform: [{ scale: scale.value * (1 - picked.value * (1 - SELECTED_SCALE)) }],
+  }));
+
   return (
     <GestureDetector gesture={gesture}>
       <Animated.View
         accessible
         accessibilityRole="button"
         onAccessibilityTap={onPress}
-        style={styles.pressable}
+        style={[styles.card, cardStyle]}
       >
-        <SelectableFrame cardId={cardId}>
-          <Animated.View style={[styles.wrapper, press.style]}>
-            <Image
-              style={styles.image}
-              source={uri}
-              contentFit="cover"
-              cachePolicy="memory-disk"
-              transition={140}
-              recyclingKey={cardId}
-            />
-            <CardBadge cardId={cardId} priceCents={priceCents} showSaved={showSaved} />
-          </Animated.View>
-        </SelectableFrame>
+        <Image
+          style={styles.image}
+          source={uri}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          transition={140}
+          recyclingKey={cardId}
+        />
+        <CardBadge cardId={cardId} priceCents={priceCents} showSaved={showSaved} />
+        {selected ? (
+          <>
+            <View pointerEvents="none" style={styles.selectedRim} />
+            <SelectionMark />
+          </>
+        ) : null}
       </Animated.View>
     </GestureDetector>
   );
 });
 
 const styles = StyleSheet.create({
-  pressable: {
-    width: '100%',
-  },
-  wrapper: {
+  card: {
     width: '100%',
     aspectRatio: 733 / 1024,
     borderRadius: radii.sm,
@@ -104,5 +133,11 @@ const styles = StyleSheet.create({
   image: {
     flex: 1,
     width: '100%',
+  },
+  selectedRim: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: radii.sm,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.72)',
   },
 });

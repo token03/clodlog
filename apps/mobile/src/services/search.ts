@@ -58,9 +58,40 @@ export interface IndexedCard {
   setWords: string[];
   compactSet: string;
   normRarity: string;
+  compactRarity: string;
   rarityWords: string[];
   artistWords: string[];
   compactArtist: string;
+  /** Ids shared by every card with the same name, set, rarity or artist, so a query scores each once */
+  nameId: number;
+  setKeyId: number;
+  rarityId: number;
+  artistId: number;
+}
+
+/** How many distinct names, sets, rarities and artists an index holds, sizing per-query caches */
+interface InternCounts {
+  names: number;
+  sets: number;
+  rarities: number;
+  artists: number;
+}
+
+const internCounts = new WeakMap<readonly IndexedCard[], InternCounts>();
+
+function interner(): { id: (key: string) => number; size: () => number } {
+  const ids = new Map<string, number>();
+  return {
+    id: (key) => {
+      let found = ids.get(key);
+      if (found === undefined) {
+        found = ids.size;
+        ids.set(key, found);
+      }
+      return found;
+    },
+    size: () => ids.size,
+  };
 }
 
 const NICKNAME_EXPANSIONS: Record<string, string[]> = {
@@ -215,6 +246,18 @@ interface ParsedToken {
   numPart?: string;
   totalPart?: string;
   rarityPhrases?: readonly string[];
+  numCandidate: string;
+  numericLike: boolean;
+}
+
+function textToken(raw: string, norm: string, rarityPhrases?: readonly string[]): ParsedToken {
+  return {
+    raw,
+    norm,
+    rarityPhrases,
+    numCandidate: stripLeadingZeros(norm),
+    numericLike: /\d/.test(norm),
+  };
 }
 
 function parseQuery(rawQuery: string): { fullNorm: string; tokens: ParsedToken[] } {
@@ -225,11 +268,14 @@ function parseQuery(rawQuery: string): { fullNorm: string; tokens: ParsedToken[]
     const cleaned = part.replace(/^#/, '');
     const slashMatch = /^([a-z]*\d+[a-z]*)\/(\d+)$/.exec(cleaned);
     if (slashMatch) {
+      const numPart = stripLeadingZeros(slashMatch[1]!);
       tokens.push({
         raw: cleaned,
-        norm: stripLeadingZeros(slashMatch[1]!),
-        numPart: stripLeadingZeros(slashMatch[1]!),
+        norm: numPart,
+        numPart,
         totalPart: stripLeadingZeros(slashMatch[2]!),
+        numCandidate: numPart,
+        numericLike: true,
       });
       continue;
     }
@@ -240,14 +286,10 @@ function parseQuery(rawQuery: string): { fullNorm: string; tokens: ParsedToken[]
       const nick = NICKNAME_EXPANSIONS[sub];
       if (nick) {
         for (const expanded of nick) {
-          tokens.push({ raw: expanded, norm: expanded });
+          tokens.push(textToken(expanded, expanded));
         }
       } else {
-        tokens.push({
-          raw: cleaned,
-          norm: sub,
-          rarityPhrases: RARITY_PHRASE_ALIASES[sub],
-        });
+        tokens.push(textToken(cleaned, sub, RARITY_PHRASE_ALIASES[sub]));
       }
     }
   }
@@ -259,7 +301,11 @@ function parseQuery(rawQuery: string): { fullNorm: string; tokens: ParsedToken[]
 export function buildIndexedCards(rows: SearchIndexRow[]): IndexedCard[] {
   let setOrder = 0;
   let previousSetId = '';
-  return rows.map((row) => {
+  const names = interner();
+  const sets = interner();
+  const rarities = interner();
+  const artists = interner();
+  const indexed = rows.map((row): IndexedCard => {
     const [
       ,
       name,
@@ -300,6 +346,7 @@ export function buildIndexedCards(rows: SearchIndexRow[]): IndexedCard[] {
       ...(normPtcgo ? [normPtcgo] : []),
     ];
 
+    const compactSet = `${normSetName}${normSetId}${normPtcgo}`.replace(/ /g, '');
     return {
       row,
       facets: {
@@ -330,24 +377,73 @@ export function buildIndexedCards(rows: SearchIndexRow[]): IndexedCard[] {
       normSetId,
       normPtcgo,
       setWords,
-      compactSet: `${normSetName}${normSetId}${normPtcgo}`.replace(/ /g, ''),
+      compactSet,
       normRarity,
+      compactRarity: normRarity.replace(/ /g, ''),
       rarityWords: normRarity ? normRarity.split(' ') : [],
       artistWords: normArtist ? normArtist.split(' ') : [],
       compactArtist: normArtist.replace(/ /g, ''),
+      nameId: names.id(normName),
+      setKeyId: sets.id(`${normSetName}|${normSetId}|${normPtcgo}`),
+      rarityId: rarities.id(normRarity),
+      artistId: artists.id(normArtist),
     };
   });
+  internCounts.set(indexed, {
+    names: names.size(),
+    sets: sets.size(),
+    rarities: rarities.size(),
+    artists: artists.size(),
+  });
+  return indexed;
+}
+
+/** Word-list scores for one token, filled lazily per distinct name, set, rarity and artist */
+interface TokenScoreCache {
+  name: Float32Array;
+  set: Float32Array;
+  rarity: Float32Array;
+  artist: Float32Array;
+}
+
+const UNSCORED = -1;
+
+function tokenScoreCache(counts: InternCounts): TokenScoreCache {
+  return {
+    name: new Float32Array(counts.names).fill(UNSCORED),
+    set: new Float32Array(counts.sets).fill(UNSCORED),
+    rarity: new Float32Array(counts.rarities).fill(UNSCORED),
+    artist: new Float32Array(counts.artists).fill(UNSCORED),
+  };
+}
+
+function cachedScore(
+  cache: Float32Array,
+  id: number,
+  token: string,
+  words: readonly string[],
+  compact: string,
+  allowTypo: boolean
+): number {
+  let score = cache[id]!;
+  if (score === UNSCORED) {
+    score = scoreWordList(token, words, compact, allowTypo);
+    cache[id] = score;
+  }
+  return score;
 }
 
 function scoreIndexedCard(
   entry: IndexedCard,
   tokens: readonly ParsedToken[],
+  caches: readonly TokenScoreCache[],
   fullNorm: string
 ): number {
   let total = 0;
 
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i]!;
+    const cache = caches[i]!;
     let tokenBest = 0;
 
     if (t.numPart) {
@@ -357,10 +453,9 @@ function scoreIndexedCard(
         return 0;
       }
     } else {
-      const numCandidate = stripLeadingZeros(t.norm);
-      const isNumericLike = /\d/.test(t.norm);
+      const numCandidate = t.numCandidate;
 
-      if (isNumericLike) {
+      if (t.numericLike) {
         if (entry.normNum === numCandidate || entry.rawNumLower === t.norm) {
           tokenBest = Math.max(tokenBest, 112);
         } else if (entry.normNum.startsWith(numCandidate) && numCandidate.length >= 2) {
@@ -368,7 +463,14 @@ function scoreIndexedCard(
         }
       }
 
-      const nameMatch = scoreWordList(t.norm, entry.nameWords, entry.compactName, true);
+      const nameMatch = cachedScore(
+        cache.name,
+        entry.nameId,
+        t.norm,
+        entry.nameWords,
+        entry.compactName,
+        true
+      );
       if (nameMatch > 0) {
         tokenBest = Math.max(tokenBest, nameMatch * 120);
       }
@@ -376,7 +478,14 @@ function scoreIndexedCard(
       if (t.norm === entry.normSetId || (entry.normPtcgo && t.norm === entry.normPtcgo)) {
         tokenBest = Math.max(tokenBest, 102);
       } else {
-        const setMatch = scoreWordList(t.norm, entry.setWords, entry.compactSet, t.norm.length >= 4);
+        const setMatch = cachedScore(
+          cache.set,
+          entry.setKeyId,
+          t.norm,
+          entry.setWords,
+          entry.compactSet,
+          t.norm.length >= 4
+        );
         if (setMatch > 0) {
           tokenBest = Math.max(tokenBest, setMatch * 86);
         }
@@ -391,14 +500,28 @@ function scoreIndexedCard(
         }
       }
       if (entry.rarityWords.length > 0 && tokenBest < 78) {
-        const rarMatch = scoreWordList(t.norm, entry.rarityWords, entry.normRarity.replace(/ /g, ''), false);
+        const rarMatch = cachedScore(
+          cache.rarity,
+          entry.rarityId,
+          t.norm,
+          entry.rarityWords,
+          entry.compactRarity,
+          false
+        );
         if (rarMatch > 0) {
           tokenBest = Math.max(tokenBest, rarMatch * 74);
         }
       }
 
       if (entry.artistWords.length > 0 && tokenBest < 68 && t.norm.length >= 3) {
-        const artistMatch = scoreWordList(t.norm, entry.artistWords, entry.compactArtist, t.norm.length >= 5);
+        const artistMatch = cachedScore(
+          cache.artist,
+          entry.artistId,
+          t.norm,
+          entry.artistWords,
+          entry.compactArtist,
+          t.norm.length >= 5
+        );
         if (artistMatch > 0) {
           tokenBest = Math.max(tokenBest, artistMatch * 66);
         }
@@ -426,14 +549,41 @@ export function countIndexedCards(
   query: string,
   filters: CardFilters
 ): number {
-  const { fullNorm, tokens } = parseQuery(query);
+  const candidates = queryHits(indexed, query)?.map((hit) => hit.entry) ?? indexed;
   let count = 0;
-  for (let i = 0; i < indexed.length; i += 1) {
-    const entry = indexed[i]!;
-    if (!matchesFilters(entry.facets, filters)) continue;
-    if (tokens.length === 0 || scoreIndexedCard(entry, tokens, fullNorm) > 0) count += 1;
+  for (const entry of candidates) {
+    if (matchesFilters(entry.facets, filters)) count += 1;
   }
   return count;
+}
+
+interface QueryHit {
+  entry: IndexedCard;
+  score: number;
+}
+
+const lastHits = new WeakMap<readonly IndexedCard[], { query: string; hits: QueryHit[] }>();
+
+/**
+ * Every card the query matches with its score, or null for an empty query. The last query is
+ * kept, so counting and searching under changing filters never rescores the whole index.
+ */
+function queryHits(indexed: readonly IndexedCard[], query: string): QueryHit[] | null {
+  const key = query.trim().toLowerCase();
+  const cached = lastHits.get(indexed);
+  if (cached?.query === key) return cached.hits;
+  const { fullNorm, tokens } = parseQuery(query);
+  if (tokens.length === 0) return null;
+  const counts = internCounts.get(indexed);
+  if (!counts) throw new Error('Search index was not built with buildIndexedCards');
+  const caches = tokens.map(() => tokenScoreCache(counts));
+  const hits: QueryHit[] = [];
+  for (const entry of indexed) {
+    const score = scoreIndexedCard(entry, tokens, caches, fullNorm);
+    if (score > 0) hits.push({ entry, score });
+  }
+  lastHits.set(indexed, { query: key, hits });
+  return hits;
 }
 
 function toCardSummary({ row, facets }: IndexedCard): CardSummary {
@@ -463,9 +613,9 @@ export function searchIndexedCards(
   getPriceCents?: (cardId: string) => number | null,
   limit = 200
 ): CardSummary[] {
-  const { fullNorm, tokens } = parseQuery(query);
+  const hits = queryHits(indexed, query);
   const filtering = activeFilterCount(filters) > 0;
-  if (tokens.length === 0) {
+  if (!hits) {
     if (!filtering) return [];
     return indexed
       .filter((entry) => matchesFilters(entry.facets, filters))
@@ -473,22 +623,48 @@ export function searchIndexedCards(
       .map(toCardSummary);
   }
 
-  const scored: { entry: IndexedCard; score: number }[] = [];
-
-  for (let i = 0; i < indexed.length; i += 1) {
-    const entry = indexed[i]!;
+  const scored: QueryHit[] = [];
+  for (const { entry, score } of hits) {
     if (filtering && !matchesFilters(entry.facets, filters)) continue;
-    const baseScore = scoreIndexedCard(entry, tokens, fullNorm);
-    if (baseScore <= 0) continue;
-
     const priceCents = getPriceCents?.(entry.row[0]) ?? null;
     const priceBoost = priceCents && priceCents > 0 ? Math.log10(priceCents / 100 + 1) * 18 : 0;
-    scored.push({ entry, score: baseScore + priceBoost });
+    scored.push({ entry, score: score + priceBoost });
   }
 
   scored.sort((a, b) => b.score - a.score);
 
   return scored.slice(0, limit).map(({ entry }) => toCardSummary(entry));
+}
+
+interface CardText {
+  normName: string;
+  nameWords: string[];
+  compactName: string;
+  normNum: string;
+  rawNumLower: string;
+  normRarity: string;
+  rarityWords: string[];
+}
+
+const cardTextCache = new WeakMap<CardSummary, CardText>();
+
+function cardText(card: CardSummary): CardText {
+  let text = cardTextCache.get(card);
+  if (!text) {
+    const normName = normalizeText(card.name);
+    const normRarity = normalizeText(card.rarity ?? '');
+    text = {
+      normName,
+      nameWords: normName ? normName.split(' ') : [],
+      compactName: normName.replace(/ /g, ''),
+      normNum: stripLeadingZeros(card.number),
+      rawNumLower: card.number.toLowerCase(),
+      normRarity,
+      rarityWords: normRarity ? normRarity.split(' ') : [],
+    };
+    cardTextCache.set(card, text);
+  }
+  return text;
 }
 
 export function fuzzyFilterCards(cards: readonly CardSummary[], query: string): CardSummary[] {
@@ -498,13 +674,8 @@ export function fuzzyFilterCards(cards: readonly CardSummary[], query: string): 
   const scored: { card: CardSummary; score: number }[] = [];
   for (let i = 0; i < cards.length; i += 1) {
     const card = cards[i]!;
-    const normName = normalizeText(card.name);
-    const nameWords = normName ? normName.split(' ') : [];
-    const compactName = normName.replace(/ /g, '');
-    const normNum = stripLeadingZeros(card.number);
-    const rawNumLower = card.number.toLowerCase();
-    const normRarity = normalizeText(card.rarity ?? '');
-    const rarityWords = normRarity ? normRarity.split(' ') : [];
+    const { normName, nameWords, compactName, normNum, rawNumLower, normRarity, rarityWords } =
+      cardText(card);
 
     let total = 0;
     let matched = true;
@@ -514,8 +685,8 @@ export function fuzzyFilterCards(cards: readonly CardSummary[], query: string): 
       if (t.numPart) {
         if (normNum === t.numPart) best = 120;
       } else {
-        if (/\d/.test(t.norm)) {
-          const numCand = stripLeadingZeros(t.norm);
+        if (t.numericLike) {
+          const numCand = t.numCandidate;
           if (normNum === numCand || rawNumLower === t.norm) best = Math.max(best, 110);
           else if (normNum.startsWith(numCand)) best = Math.max(best, 72);
         }
