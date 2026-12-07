@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { GlassBackground, GlassScope } from './LiquidGlass';
 
 type PresentSheet = (render: (close: () => void) => ReactNode) => void;
 
 const SheetHostContext = createContext<PresentSheet | null>(null);
 
-/** Renders one sheet above every navigator, including the tab bar */
+/** Renders one sheet above every navigator, including the tab bar, frosting the whole app behind it */
 export function SheetHost({ children }: { children: ReactNode }) {
   const [sheet, setSheet] = useState<ReactNode>(null);
 
@@ -13,8 +14,10 @@ export function SheetHost({ children }: { children: ReactNode }) {
 
   return (
     <SheetHostContext.Provider value={present}>
-      {children}
-      {sheet}
+      <GlassScope>
+        <GlassBackground>{children}</GlassBackground>
+        {sheet}
+      </GlassScope>
     </SheetHostContext.Provider>
   );
 }

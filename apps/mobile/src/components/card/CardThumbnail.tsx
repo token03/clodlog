@@ -1,14 +1,17 @@
-import { memo, useCallback } from 'react';
-import { Pressable, StyleSheet } from 'react-native';
+import { memo, useCallback, useMemo } from 'react';
+import { StyleSheet } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Image } from 'expo-image';
-import Animated from 'react-native-reanimated';
+import Animated, { runOnJS } from 'react-native-reanimated';
 import { radii } from '../../ui/theme';
 import { usePressScale } from '../../ui/usePressScale';
-import { SavedBadge } from '../collection/SavedBadge';
 import { useIsSelecting, useSelectablePress } from '../selection/CardSelection';
 import { SelectableFrame } from '../selection/SelectableFrame';
-import { PriceTag } from './PriceTag';
+import { CardBadge } from './CardBadge';
 import { useWarmCard } from './useWarmCard';
+
+const TAP_SLOP = 10;
+const HIT_SLOP = 6;
 
 interface CardThumbnailProps {
   cardId: string;
@@ -28,39 +31,62 @@ export const CardThumbnail = memo(function CardThumbnail({
   const press = usePressScale(0.955);
   const warmCard = useWarmCard(cardId);
   const isSelecting = useIsSelecting();
-  const { onPressIn: scaleIn } = press;
 
-  const handlePressIn = useCallback(() => {
-    scaleIn();
+  const warmUnlessSelecting = useCallback(() => {
     if (!isSelecting()) warmCard();
-  }, [isSelecting, scaleIn, warmCard]);
+  }, [isSelecting, warmCard]);
 
   const open = useCallback(() => onPressCard(cardId, uri), [cardId, uri, onPressCard]);
-  const selectablePress = useSelectablePress(cardId, open);
+  const { onPress, onLongPress, delayLongPress } = useSelectablePress(cardId, open);
+  const { onPressIn, onPressOut } = press;
+
+  const gesture = useMemo(() => {
+    const tap = Gesture.Tap()
+      .hitSlop(HIT_SLOP)
+      .maxDistance(TAP_SLOP)
+      .onBegin(() => {
+        onPressIn();
+        runOnJS(warmUnlessSelecting)();
+      })
+      .onEnd((_, success) => {
+        if (success) runOnJS(onPress)();
+      })
+      .onFinalize(() => {
+        onPressOut();
+      });
+    const hold = Gesture.LongPress()
+      .hitSlop(HIT_SLOP)
+      .maxDistance(TAP_SLOP)
+      .minDuration(delayLongPress)
+      .onStart(() => {
+        runOnJS(onLongPress)();
+      });
+    return Gesture.Exclusive(hold, tap);
+  }, [delayLongPress, onLongPress, onPress, onPressIn, onPressOut, warmUnlessSelecting]);
 
   return (
-    <Pressable
-      onPressIn={handlePressIn}
-      onPressOut={press.onPressOut}
-      {...selectablePress}
-      hitSlop={6}
-      style={styles.pressable}
-    >
-      <SelectableFrame cardId={cardId}>
-        <Animated.View style={[styles.wrapper, press.style]}>
-          <Image
-            style={styles.image}
-            source={uri}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-            transition={140}
-            recyclingKey={cardId}
-          />
-          {showSaved ? <SavedBadge cardId={cardId} /> : null}
-          <PriceTag cents={priceCents} />
-        </Animated.View>
-      </SelectableFrame>
-    </Pressable>
+    <GestureDetector gesture={gesture}>
+      <Animated.View
+        accessible
+        accessibilityRole="button"
+        onAccessibilityTap={onPress}
+        style={styles.pressable}
+      >
+        <SelectableFrame cardId={cardId}>
+          <Animated.View style={[styles.wrapper, press.style]}>
+            <Image
+              style={styles.image}
+              source={uri}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={140}
+              recyclingKey={cardId}
+            />
+            <CardBadge cardId={cardId} priceCents={priceCents} showSaved={showSaved} />
+          </Animated.View>
+        </SelectableFrame>
+      </Animated.View>
+    </GestureDetector>
   );
 });
 

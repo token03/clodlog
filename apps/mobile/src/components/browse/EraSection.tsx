@@ -8,7 +8,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import type { SetSeries } from '../../services/sets';
 import { ChevronIcon } from '../../ui/Icons';
-import { colors } from '../../ui/theme';
+import { colors, fonts } from '../../ui/theme';
 import { SetRow } from './SetRow';
 
 const CHEVRON_SPRING = { damping: 20, stiffness: 320, mass: 0.55 };
@@ -84,7 +84,7 @@ const styles = StyleSheet.create({
   title: {
     flex: 1,
     fontSize: 16,
-    fontWeight: '700',
+    fontFamily: fonts.bold,
     letterSpacing: -0.25,
     color: colors.text,
   },
@@ -95,7 +95,7 @@ const styles = StyleSheet.create({
   },
   count: {
     fontSize: 13,
-    fontWeight: '500',
+    fontFamily: fonts.medium,
     color: colors.textMuted,
   },
   body: {

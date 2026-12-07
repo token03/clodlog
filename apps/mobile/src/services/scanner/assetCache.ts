@@ -59,8 +59,7 @@ export function ensureCachedScannerFile(
       tmp.delete();
     }
 
-    const url = `${DATA_URL}${remoteRelPath}?v=${encodeURIComponent(version)}`;
-    await File.downloadFileAsync(url, tmp, { idempotent: true });
+    await File.downloadFileAsync(`${DATA_URL}${remoteRelPath}`, tmp, { idempotent: true });
 
     if (!tmp.exists || tmp.size <= 0) {
       throw new Error(`Downloaded empty scanner asset: ${remoteRelPath}`);
@@ -68,13 +67,8 @@ export function ensureCachedScannerFile(
 
     await tmp.move(target, { overwrite: true });
     return target;
-  })();
+  })().finally(() => inFlight.delete(key));
 
   inFlight.set(key, task);
-  task.finally(() => {
-    if (inFlight.get(key) === task) {
-      inFlight.delete(key);
-    }
-  });
   return task;
 }

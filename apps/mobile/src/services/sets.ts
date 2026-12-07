@@ -1,8 +1,12 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { CardSet } from '@clodlog/shared';
-import { DATA_URL, fetchStaticJson } from './api';
+import { DATA_URL, fetchStaticJson, readCachedJson } from './api';
 
 type SetAssetManifest = Record<string, { logo: string; symbol: string }>;
+
+const SETS_PATH = '/data/sets/en.json';
+const SET_MANIFEST_PATH = '/assets/_sets/manifest.json';
+const SETS_STALE_MS = 1000 * 60 * 60 * 12;
 
 export interface SetSeries {
   title: string;
@@ -29,13 +33,26 @@ function withLocalAssets(set: CardSet, manifest: SetAssetManifest | null): CardS
   };
 }
 
-async function getSetsCatalog(): Promise<SetsCatalog> {
+async function fetchSetsCatalog(): Promise<SetsCatalog> {
   const [sets, manifest] = await Promise.all([
-    fetchStaticJson<CardSet[]>('/data/sets/en.json'),
-    fetchStaticJson<SetAssetManifest>('/assets/_sets/manifest.json'),
+    fetchStaticJson<CardSet[]>(SETS_PATH, { cache: true }),
+    fetchStaticJson<SetAssetManifest>(SET_MANIFEST_PATH, { cache: true }),
   ]);
+  return buildCatalog(sets ?? [], manifest);
+}
 
-  const all = (sets ?? [])
+function readCachedCatalog() {
+  const sets = readCachedJson<CardSet[]>(SETS_PATH);
+  const manifest = readCachedJson<SetAssetManifest>(SET_MANIFEST_PATH);
+  if (!sets || !manifest) return undefined;
+  return {
+    catalog: buildCatalog(sets.data, manifest.data),
+    fetchedAt: Math.min(sets.fetchedAt, manifest.fetchedAt),
+  };
+}
+
+function buildCatalog(sets: CardSet[], manifest: SetAssetManifest | null): SetsCatalog {
+  const all = sets
     .map((set) => withLocalAssets(set, manifest))
     .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
 
@@ -53,8 +70,13 @@ async function getSetsCatalog(): Promise<SetsCatalog> {
   };
 }
 
+const cachedCatalog = readCachedCatalog();
+
+/** Starts from the catalog cached on the last launch and refreshes it in the background when stale */
 export const setsCatalogQuery = queryOptions({
   queryKey: ['sets'],
-  queryFn: getSetsCatalog,
-  staleTime: Infinity,
+  queryFn: fetchSetsCatalog,
+  initialData: cachedCatalog?.catalog,
+  initialDataUpdatedAt: cachedCatalog?.fetchedAt,
+  staleTime: SETS_STALE_MS,
 });

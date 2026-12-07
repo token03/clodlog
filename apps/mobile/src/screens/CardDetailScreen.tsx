@@ -45,6 +45,7 @@ import { resolveCardGlow, resolveHoloPreset } from '../components/card/holoPrese
 import { CollectionChips } from '../components/collection/CollectionChips';
 import { CollectionPickerSheet } from '../components/collection/CollectionPickerSheet';
 import {
+  isDefaultCollection,
   saveableCard,
   useCardMembership,
   useCollectionStore,
@@ -57,7 +58,7 @@ import { usePresentSheet } from '../ui/SheetHost';
 import { useTransitionSettled } from '../ui/useTransitionSettled';
 import { CardsIcon, CheckCircleIcon, ChevronIcon, HeartIcon } from '../ui/Icons';
 import { GlassBackground, GlassScope, LiquidGlass } from '../ui/LiquidGlass';
-import { colors, radii } from '../ui/theme';
+import { colors, fonts, radii } from '../ui/theme';
 
 interface CardDetailScreenProps {
   cardId: string;
@@ -386,13 +387,15 @@ export function CardDetailScreen({ cardId, previewUri }: CardDetailScreenProps) 
 
   const isOwned = membership?.owned ?? false;
   const isWishlisted = membership?.wanted ?? false;
-  const inCollections = Boolean(membership);
+  const inCustomLists = Boolean(
+    membership?.collectionIds.some((id) => !isDefaultCollection(id))
+  );
   const headerPriceLabel = formatPrice(headlinePriceCents);
-  const sheetSubtitle = [setName, `#${card.number}`, card.rarity].filter(Boolean).join(' · ');
+  const sheetSubtitle = [setName, `#${card.number}`].filter(Boolean).join(' · ');
 
   const metaItems = [
     card.hp ? `${card.hp} HP` : null,
-    fullCard?.artist ? `Illus. ${fullCard.artist}` : null,
+    fullCard?.artist ? `Illus. ${fullCard.artist.replace(/\s+/g, ' ')}` : null,
     fullCard?.regulationMark ? `Reg. ${fullCard.regulationMark}` : null,
   ].filter(Boolean) as string[];
 
@@ -534,12 +537,12 @@ export function CardDetailScreen({ cardId, previewUri }: CardDetailScreenProps) 
               </ActionToggleButton>
               <View style={styles.islandDivider} />
               <ActionToggleButton
-                active={inCollections}
+                active={inCustomLists}
                 accentColor={colors.text}
                 onPress={openCollectionPicker}
-                accessibilityLabel="Collections"
+                accessibilityLabel="Lists"
               >
-                <CardsIcon size={19} color={inCollections ? colors.text : colors.textSecondary} />
+                <CardsIcon size={19} color={inCustomLists ? colors.text : colors.textSecondary} />
               </ActionToggleButton>
             </LiquidGlass>
           </View>
@@ -590,9 +593,18 @@ export function CardDetailScreen({ cardId, previewUri }: CardDetailScreenProps) 
 
                 {fullCard ? <CardInfo card={fullCard} /> : null}
 
-                {metaItems.length > 0 ? (
+                {card.rarity || metaItems.length > 0 ? (
                   <View style={styles.metaFooter}>
-                    <Text style={styles.metaFooterText}>{metaItems.join(' · ')}</Text>
+                    {card.rarity ? (
+                      <Text style={styles.metaFooterRarity} numberOfLines={1}>
+                        {card.rarity}
+                      </Text>
+                    ) : null}
+                    {metaItems.length > 0 ? (
+                      <Text style={styles.metaFooterText} numberOfLines={1}>
+                        {metaItems.join(' · ')}
+                      </Text>
+                    ) : null}
                   </View>
                 ) : null}
               </>
@@ -690,12 +702,12 @@ const styles = StyleSheet.create({
   },
   variantText: {
     fontSize: 12.5,
-    fontWeight: '500',
+    fontFamily: fonts.medium,
     color: colors.textMuted,
   },
   variantTextActive: {
     color: colors.text,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
   },
   centered: {
     flex: 1,
@@ -704,6 +716,7 @@ const styles = StyleSheet.create({
   },
   errorText: {
     color: colors.textMuted,
+    fontFamily: fonts.regular,
     fontSize: 13,
   },
   unpricedBar: {
@@ -713,16 +726,24 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   unpricedLabel: {
+    fontFamily: fonts.regular,
     fontSize: 13,
     color: colors.textMuted,
   },
   metaFooter: {
+    gap: 4,
     paddingTop: 14,
     paddingBottom: 6,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.hairline,
   },
+  metaFooterRarity: {
+    fontFamily: fonts.semibold,
+    fontSize: 12.5,
+    color: colors.textSecondary,
+  },
   metaFooterText: {
+    fontFamily: fonts.regular,
     fontSize: 12,
     color: colors.textMuted,
   },

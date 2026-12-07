@@ -59,7 +59,7 @@ import {
 import { hapticSuccess, hapticTap } from '../ui/haptics';
 import { CloseIcon, FlashIcon, ScanFrameIcon } from '../ui/Icons';
 import { LiquidGlass } from '../ui/LiquidGlass';
-import { colors, radii } from '../ui/theme';
+import { colors, fonts, radii } from '../ui/theme';
 
 const CARD_ASPECT_RATIO = 1024 / 733;
 const FRAME_INTERVAL_MS = 75;
@@ -893,7 +893,7 @@ const styles = StyleSheet.create({
   },
   statusText: {
     fontSize: 12.5,
-    fontWeight: '500',
+    fontFamily: fonts.medium,
     color: colors.textSecondary,
   },
   candidateStrip: {
@@ -928,7 +928,7 @@ const styles = StyleSheet.create({
   },
   permissionTitle: {
     fontSize: 16,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
     color: colors.text,
   },
   permissionBtn: {
@@ -941,7 +941,7 @@ const styles = StyleSheet.create({
   },
   permissionBtnText: {
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
     color: colors.text,
   },
 });

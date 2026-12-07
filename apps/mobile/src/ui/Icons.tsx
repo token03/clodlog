@@ -77,6 +77,36 @@ export function SortIcon({ color = '#F8FAFC', size = 17 }: IconProps) {
   );
 }
 
+/** Points up; rotate it to point down */
+export function ArrowIcon({ color = '#F8FAFC', size = 12 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M12 19V5M6 11l6-6 6 6"
+        stroke={color}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function FilterIcon({ color = '#F8FAFC', size = 18 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M4 7h9M17 7h3M4 17h3M11 17h9"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+      />
+      <Circle cx={15} cy={7} r={2.2} stroke={color} strokeWidth={1.7} />
+      <Circle cx={9} cy={17} r={2.2} stroke={color} strokeWidth={1.7} />
+    </Svg>
+  );
+}
+
 export function HeartIcon({
   color = '#F8FAFC',
   size = 18,
@@ -89,6 +119,20 @@ export function HeartIcon({
         stroke={color}
         fill={filled ? color : 'none'}
         strokeWidth={1.75}
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function CheckIcon({ color = '#F8FAFC', size = 16 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M5.5 12.6L10 17.1L18.5 7.5"
+        stroke={color}
+        strokeWidth={2.3}
+        strokeLinecap="round"
         strokeLinejoin="round"
       />
     </Svg>
@@ -177,14 +221,6 @@ export function TrashIcon({ color = '#F8FAFC', size = 18 }: IconProps) {
   );
 }
 
-export function GripIcon({ color = '#F8FAFC', size = 18 }: IconProps) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M5 9H19M5 15H19" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
-    </Svg>
-  );
-}
-
 export function CardsIcon({ color = '#F8FAFC', size = 19 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -210,16 +246,13 @@ export function ListIcon({ color = '#F8FAFC', size = 18 }: IconProps) {
   );
 }
 
-export function PencilIcon({ color = '#F8FAFC', size = 17 }: IconProps) {
+export function MoreIcon({ color = '#F8FAFC', size = 16 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M14.6 5.4L18.6 9.4M4.5 19.5L5.3 15.6L15.7 5.2C16.5 4.4 17.7 4.4 18.5 5.2L18.8 5.5C19.6 6.3 19.6 7.5 18.8 8.3L8.4 18.7L4.5 19.5Z"
-        stroke={color}
-        strokeWidth={1.7}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <Circle cx={12} cy={6} r={1.6} fill={color} />
+      <Circle cx={12} cy={12} r={1.6} fill={color} />
+      <Circle cx={12} cy={18} r={1.6} fill={color} />
     </Svg>
   );
 }
+

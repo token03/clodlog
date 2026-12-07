@@ -5,7 +5,7 @@ import type {
   SetPriceSidecar,
   VariantPriceSeries,
 } from '../types/catalog';
-import { fetchStaticJson } from './api';
+import { fetchStaticJson, readCachedJson, type CachedJson } from './api';
 
 export type PriceRangeKey = '1M' | '3M' | '1Y' | 'ALL';
 
@@ -37,10 +37,22 @@ export const PRICE_VARIANT_LABELS: Record<string, string> = {
   unlimited: 'Unlimited',
 };
 
+const LATEST_PRICES_PATH = '/data/prices/en/latest.json';
+
+let cachedLatest: CachedJson<LatestPricesIndex> | undefined | null = null;
+
+function cachedLatestPrices(): CachedJson<LatestPricesIndex> | undefined {
+  if (cachedLatest === null) cachedLatest = readCachedJson<LatestPricesIndex>(LATEST_PRICES_PATH);
+  return cachedLatest;
+}
+
+/** Starts from the prices cached on the last launch and refreshes them in the background when stale */
 export const latestPricesQuery = queryOptions({
   queryKey: ['prices-latest'],
   queryFn: () =>
-    fetchStaticJson<LatestPricesIndex>('/data/prices/en/latest.json', { optional: true }),
+    fetchStaticJson<LatestPricesIndex>(LATEST_PRICES_PATH, { optional: true, cache: true }),
+  initialData: () => cachedLatestPrices()?.data,
+  initialDataUpdatedAt: () => cachedLatestPrices()?.fetchedAt,
   staleTime: PRICE_STALE_MS,
 });
 

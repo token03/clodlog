@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 import type { Card } from '@clodlog/shared';
-import { colors } from '../../ui/theme';
+import { colors, fonts } from '../../ui/theme';
 
 interface CardInfoProps {
   card: Partial<Card>;
@@ -111,12 +111,14 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   flavor: {
+    fontFamily: fonts.regular,
     fontSize: 13,
     fontStyle: 'italic',
     color: colors.textSecondary,
     lineHeight: 19,
   },
   ruleNote: {
+    fontFamily: fonts.regular,
     fontSize: 12,
     color: colors.textMuted,
     lineHeight: 18,
@@ -131,20 +133,21 @@ const styles = StyleSheet.create({
   },
   entryTitle: {
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
     color: colors.text,
   },
   muted: {
     fontSize: 12,
-    fontWeight: '400',
+    fontFamily: fonts.regular,
     color: colors.textMuted,
   },
   damage: {
     fontSize: 15,
-    fontWeight: '700',
+    fontFamily: fonts.bold,
     color: colors.text,
   },
   entryBody: {
+    fontFamily: fonts.regular,
     fontSize: 13,
     color: colors.textSecondary,
     lineHeight: 19,

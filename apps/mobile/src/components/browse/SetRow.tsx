@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import Animated from 'react-native-reanimated';
 import type { CardSet } from '@clodlog/shared';
-import { colors } from '../../ui/theme';
+import { colors, fonts } from '../../ui/theme';
 import { useSetPress } from './useSetPress';
 
 export const SetRow = memo(function SetRow({ set }: { set: CardSet }) {
@@ -50,10 +50,11 @@ const styles = StyleSheet.create({
   },
   name: {
     fontSize: 15,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
     color: colors.text,
   },
   sub: {
+    fontFamily: fonts.regular,
     fontSize: 12,
     color: colors.textMuted,
     marginTop: 2,

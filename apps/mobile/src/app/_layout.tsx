@@ -1,12 +1,14 @@
 import { useEffect } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
+import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { getHoloRuntimeEffect } from '../components/card/holoShader';
+import { getMetaballPillEffect } from '../ui/metaballPillShader';
 import { queryClient } from '../services/client';
 import { SheetHost } from '../ui/SheetHost';
-import { colors } from '../ui/theme';
+import { colors, fonts } from '../ui/theme';
 
 const ClodlogTheme = {
   ...DarkTheme,
@@ -20,13 +22,25 @@ const ClodlogTheme = {
   },
 };
 
+const FONT_SOURCES = {
+  [fonts.regular]: require('../../assets/fonts/PlusJakartaSans_400Regular.ttf'),
+  [fonts.medium]: require('../../assets/fonts/PlusJakartaSans_500Medium.ttf'),
+  [fonts.semibold]: require('../../assets/fonts/PlusJakartaSans_600SemiBold.ttf'),
+  [fonts.bold]: require('../../assets/fonts/PlusJakartaSans_700Bold.ttf'),
+};
+
 export default function RootLayout() {
+  const [fontsLoaded, fontError] = useFonts(FONT_SOURCES);
   useEffect(() => {
     const timer = setTimeout(() => {
       getHoloRuntimeEffect();
+      getMetaballPillEffect();
     }, 350);
     return () => clearTimeout(timer);
   }, []);
+
+  if (fontError) throw fontError;
+  if (!fontsLoaded) return null;
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.bg }}>

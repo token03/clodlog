@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import {
+  isDefaultCollection,
   membershipIndex,
   useCollectionStore,
   type CollectionKind,
@@ -28,9 +29,11 @@ const MARK_ICONS: Record<CollectionKind, SelectionAction['Icon']> = {
   wishlist: markIcon('wishlist'),
 };
 
-/** Own, want, and file into collections, for the current selection */
+/**
+ * Own, want, and file into collections, for whatever is selected when pressed. Reads the selection
+ * only through the action callbacks, so toggling cards never re-renders the calling screen.
+ */
 export function useSaveActions(resolve: (ids: ReadonlySet<string>) => SaveableCard[]): SelectionAction[] {
-  const ids = useSelection((s) => s.ids);
   const clear = useSelection((s) => s.clear);
   const collections = useCollectionStore((s) => s.collections);
   const markCards = useCollectionStore((s) => s.markCards);
@@ -40,15 +43,15 @@ export function useSaveActions(resolve: (ids: ReadonlySet<string>) => SaveableCa
     const index = membershipIndex(collections);
     const marks = MARKS.map(({ kind, label }) => {
       const flag = kind === 'owned' ? 'owned' : 'wanted';
-      const allMarked = ids.size > 0 && [...ids].every((id) => index.get(id)?.[flag]);
+      const allMarked = (ids: ReadonlySet<string>) => [...ids].every((id) => index.get(id)?.[flag]);
       return {
         key: kind,
         label,
         Icon: MARK_ICONS[kind],
         tint: KIND_TINT[kind],
-        active: allMarked,
-        onPress: () => {
-          markCards(resolve(ids), kind, !allMarked);
+        isActive: allMarked,
+        onPress: (ids: ReadonlySet<string>) => {
+          markCards(resolve(ids), kind, !allMarked(ids));
           hapticSuccess();
           clear();
         },
@@ -56,9 +59,13 @@ export function useSaveActions(resolve: (ids: ReadonlySet<string>) => SaveableCa
     });
     const file: SelectionAction = {
       key: 'collections',
-      label: 'Collections',
+      label: 'Lists',
       Icon: CardsIcon,
-      onPress: () => {
+      isActive: (ids) =>
+        [...ids].some((id) =>
+          index.get(id)?.collectionIds.some((collectionId) => !isDefaultCollection(collectionId))
+        ),
+      onPress: (ids) => {
         const cards = resolve(ids);
         presentSheet((close) => (
           <CollectionPickerSheet
@@ -72,5 +79,5 @@ export function useSaveActions(resolve: (ids: ReadonlySet<string>) => SaveableCa
       },
     };
     return [...marks, file];
-  }, [clear, collections, ids, markCards, presentSheet, resolve]);
+  }, [clear, collections, markCards, presentSheet, resolve]);
 }

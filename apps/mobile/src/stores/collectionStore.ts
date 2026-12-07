@@ -30,8 +30,9 @@ export interface SaveableCard {
 export interface Collection {
   id: string;
   name: string;
-  kind: CollectionKind;
   icon: CollectionIconName;
+  /** Optional custom fill color; defaults to the icon's signature color */
+  color?: string;
   /** Order cards were added in */
   cardIds: string[];
 }
@@ -49,14 +50,12 @@ const DEFAULT_COLLECTIONS: Collection[] = [
   {
     id: DEFAULT_COLLECTION_IDS.owned,
     name: 'Owned',
-    kind: 'owned',
     icon: DEFAULT_ICONS.owned,
     cardIds: [],
   },
   {
     id: DEFAULT_COLLECTION_IDS.wishlist,
     name: 'Wishlist',
-    kind: 'wishlist',
     icon: DEFAULT_ICONS.wishlist,
     cardIds: [],
   },
@@ -66,14 +65,14 @@ interface CollectionState {
   /** Details of every card held by at least one collection */
   cards: Record<string, SaveableCard>;
   collections: Collection[];
-  /** Adding to an owned collection also takes the cards off every wishlist */
+  /** Adding to Owned also takes the cards off Wishlist */
   addCards: (cards: SaveableCard[], collectionId: string) => void;
   removeCards: (cardIds: string[], collectionId: string) => void;
-  /** Own or want the cards via the default collection of that kind; unmarking clears every collection of the kind */
+  /** Toggle cards in the protected Owned or Wishlist starter collection */
   markCards: (cards: SaveableCard[], kind: CollectionKind, marked: boolean) => void;
-  createCollection: (name: string, kind: CollectionKind, icon: CollectionIconName) => string;
+  createCollection: (name: string, icon: CollectionIconName, color?: string) => string;
   renameCollection: (collectionId: string, name: string) => void;
-  setCollectionIcon: (collectionId: string, icon: CollectionIconName) => void;
+  setCollectionIcon: (collectionId: string, icon: CollectionIconName, color?: string) => void;
   deleteCollection: (collectionId: string) => void;
   reorderCollections: (orderedIds: string[]) => void;
 }
@@ -114,7 +113,12 @@ function addTo(state: CollectionState, cards: SaveableCard[], collectionId: stri
   const idSet = new Set(ids);
   const collections = state.collections.map((collection) => {
     if (collection.id === collectionId) return withCards(collection, ids);
-    if (target.kind === 'owned' && collection.kind === 'wishlist') return withoutCards(collection, idSet);
+    if (
+      collectionId === DEFAULT_COLLECTION_IDS.owned &&
+      collection.id === DEFAULT_COLLECTION_IDS.wishlist
+    ) {
+      return withoutCards(collection, idSet);
+    }
     return collection;
   });
   const next = { ...state.cards };
@@ -155,27 +159,29 @@ export const useCollectionStore = create<CollectionState>()(
 
       markCards: (cards, kind, marked) =>
         set((state) => {
-          if (marked) return addTo(state, cards, DEFAULT_COLLECTION_IDS[kind]);
+          const targetId = DEFAULT_COLLECTION_IDS[kind];
+          if (marked) return addTo(state, cards, targetId);
           const removing = new Set(cards.map((card) => card.id));
-          const collections = state.collections.map((collection) =>
-            collection.kind === kind ? withoutCards(collection, removing) : collection
+          const collections = updateCollection(state.collections, targetId, (collection) =>
+            withoutCards(collection, removing)
           );
           return { collections, cards: pruned(state.cards, collections) };
         }),
 
-      createCollection: (name, kind, icon) => {
+      createCollection: (name, icon, color) => {
         const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
         set((state) => ({
-          collections: [...state.collections, { id, name, kind, icon, cardIds: [] }],
+          collections: [...state.collections, { id, name, icon, color, cardIds: [] }],
         }));
         return id;
       },
 
-      setCollectionIcon: (collectionId, icon) =>
+      setCollectionIcon: (collectionId, icon, color) =>
         set((state) => ({
           collections: updateCollection(state.collections, collectionId, (collection) => ({
             ...collection,
             icon,
+            color,
           })),
         })),
 
@@ -237,10 +243,10 @@ function withAssetPaths(persisted: unknown) {
 
 /** Gives every collection an icon and renames the default "Collection" to "Owned" */
 function withIcons(persisted: unknown) {
-  const state = persisted as { collections: Omit<Collection, 'icon'>[] };
+  const state = persisted as { collections: (Omit<Collection, 'icon'> & { kind?: CollectionKind })[] };
   return {
     ...state,
-    collections: state.collections.map((collection) => {
+    collections: state.collections.map(({ kind, ...collection }) => {
       const isDefault = isDefaultCollection(collection.id);
       return {
         ...collection,
@@ -248,7 +254,7 @@ function withIcons(persisted: unknown) {
           collection.id === DEFAULT_COLLECTION_IDS.owned && collection.name === 'Collection'
             ? 'Owned'
             : collection.name,
-        icon: isDefault ? DEFAULT_ICONS[collection.kind] : CUSTOM_ICON,
+        icon: isDefault && kind ? DEFAULT_ICONS[kind] : CUSTOM_ICON,
       };
     }),
   };
@@ -278,14 +284,17 @@ function fromBuckets(persisted: unknown) {
     items.map(({ bucket: _bucket, addedAt: _addedAt, ...card }) => [card.id, card])
   );
   const collections: Collection[] = [
-    ...DEFAULT_COLLECTIONS.map((collection) => ({
-      ...collection,
-      cardIds: items.filter((item) => item.bucket === collection.kind).map((item) => item.id),
-    })),
-    ...binders.map(({ id, name, bucket, cardIds }) => ({
+    ...DEFAULT_COLLECTIONS.map((collection) => {
+      const kind: CollectionKind =
+        collection.id === DEFAULT_COLLECTION_IDS.owned ? 'owned' : 'wishlist';
+      return {
+        ...collection,
+        cardIds: items.filter((item) => item.bucket === kind).map((item) => item.id),
+      };
+    }),
+    ...binders.map(({ id, name, cardIds }) => ({
       id,
       name,
-      kind: bucket,
       icon: CUSTOM_ICON,
       cardIds: cardIds.filter((cardId) => cardId in cards),
     })),
@@ -309,8 +318,8 @@ export function membershipIndex(collections: Collection[]): Map<string, CardMemb
   for (const collection of collections) {
     for (const cardId of collection.cardIds) {
       const entry = index.get(cardId) ?? { owned: false, wanted: false, collectionIds: [] };
-      if (collection.kind === 'owned') entry.owned = true;
-      else entry.wanted = true;
+      if (collection.id === DEFAULT_COLLECTION_IDS.owned) entry.owned = true;
+      else if (collection.id === DEFAULT_COLLECTION_IDS.wishlist) entry.wanted = true;
       entry.collectionIds.push(collection.id);
       index.set(cardId, entry);
     }
@@ -323,11 +332,12 @@ export function useCardMembership(cardId: string): CardMembership | undefined {
   return useCollectionStore((s) => membershipIndex(s.collections).get(cardId));
 }
 
-/** 'owned' wins over 'wanted' when a card is both */
-export function useCardMark(cardId: string): CollectionKind | null {
+/** First collection (in user order) holding this card; skips the lookup when no card is given */
+export function useCardPrimaryCollection(cardId: string | undefined): Collection | undefined {
   return useCollectionStore((s) => {
-    const membership = membershipIndex(s.collections).get(cardId);
-    if (!membership) return null;
-    return membership.owned ? 'owned' : membership.wanted ? 'wishlist' : null;
+    if (!cardId) return undefined;
+    const firstId = membershipIndex(s.collections).get(cardId)?.collectionIds[0];
+    if (!firstId) return undefined;
+    return s.collections.find((c) => c.id === firstId);
   });
 }

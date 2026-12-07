@@ -1,6 +1,15 @@
 import type { CardSet } from '@clodlog/shared';
 import type { CardSummary } from '../types/catalog';
+import { normalizeText } from './text';
+import {
+  activeFilterCount,
+  matchesFilters,
+  numberingOf,
+  type CardFacets,
+  type CardFilters,
+} from './cardFilters';
 
+/** One card in data/search-index.json, written by apps/pipeline/build_search_index.py */
 export type SearchIndexRow = [
   id: string,
   name: string,
@@ -12,10 +21,32 @@ export type SearchIndexRow = [
   rarity: string,
   artist: string,
   thumb: string,
+  kind: CardFacets['kind'],
+  subtypes: string[],
+  types: string,
+  hp: number,
+  weaknesses: string,
+  resistances: string,
+  retreat: number,
+  regulationMark: string,
+  legal: number,
+  has: number,
+  series: string,
 ];
 
-interface IndexedCard {
+export const SEARCH_INDEX_COLUMNS = 21;
+
+const SUPERTYPES: Record<CardFacets['kind'], string> = {
+  P: 'Pokémon',
+  T: 'Trainer',
+  E: 'Energy',
+};
+
+export interface IndexedCard {
   row: SearchIndexRow;
+  facets: CardFacets;
+  /** Position of the card's set in release order, newest highest */
+  setOrder: number;
   normName: string;
   compactName: string;
   nameWords: string[];
@@ -77,15 +108,6 @@ function ensureRowCapacity(size: number) {
   prevRow = new Int16Array(next);
   currRow = new Int16Array(next);
   prev2Row = new Int16Array(next);
-}
-
-export function normalizeText(input: string): string {
-  return input
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
 }
 
 function stripLeadingZeros(value: string): string {
@@ -235,8 +257,36 @@ function parseQuery(rawQuery: string): { fullNorm: string; tokens: ParsedToken[]
 }
 
 export function buildIndexedCards(rows: SearchIndexRow[]): IndexedCard[] {
+  let setOrder = 0;
+  let previousSetId = '';
   return rows.map((row) => {
-    const [, name, number, printedTotal, setId, setName, ptcgoCode, rarity, artist] = row;
+    const [
+      ,
+      name,
+      number,
+      printedTotal,
+      setId,
+      setName,
+      ptcgoCode,
+      rarity,
+      artist,
+      ,
+      kind,
+      subtypes,
+      types,
+      hp,
+      weaknesses,
+      resistances,
+      retreat,
+      regulationMark,
+      legal,
+      has,
+      series,
+    ] = row;
+    if (setId !== previousSetId) {
+      previousSetId = setId;
+      setOrder += 1;
+    }
     const normName = normalizeText(name);
     const normSetName = normalizeText(setName);
     const normSetId = normalizeText(setId);
@@ -252,6 +302,25 @@ export function buildIndexedCards(rows: SearchIndexRow[]): IndexedCard[] {
 
     return {
       row,
+      facets: {
+        kind,
+        subtypes,
+        types,
+        hp,
+        weaknesses,
+        resistances,
+        retreat,
+        regulationMark,
+        legal,
+        has,
+        rarity,
+        series,
+        setId,
+        setName,
+        setCode: ptcgoCode,
+        numbering: numberingOf(number, Number(printedTotal)),
+      },
+      setOrder,
       normName,
       compactName: normName.replace(/ /g, ''),
       nameWords: normName ? normName.split(' ') : [],
@@ -351,19 +420,64 @@ function scoreIndexedCard(
   return total;
 }
 
+/** How many cards {@link searchIndexedCards} would find with no result limit */
+export function countIndexedCards(
+  indexed: readonly IndexedCard[],
+  query: string,
+  filters: CardFilters
+): number {
+  const { fullNorm, tokens } = parseQuery(query);
+  let count = 0;
+  for (let i = 0; i < indexed.length; i += 1) {
+    const entry = indexed[i]!;
+    if (!matchesFilters(entry.facets, filters)) continue;
+    if (tokens.length === 0 || scoreIndexedCard(entry, tokens, fullNorm) > 0) count += 1;
+  }
+  return count;
+}
+
+function toCardSummary({ row, facets }: IndexedCard): CardSummary {
+  const [id, name, number, , setId, , , rarity, , thumb] = row;
+  return {
+    id,
+    name,
+    supertype: SUPERTYPES[facets.kind],
+    subtypes: [...facets.subtypes],
+    hp: facets.hp > 0 ? String(facets.hp) : undefined,
+    types: [],
+    number,
+    rarity: rarity || undefined,
+    setId,
+    thumb,
+  };
+}
+
+/**
+ * Cards matching every filter, ranked by how well they match the query. With filters but no
+ * query, every matching card comes back, newest set first.
+ */
 export function searchIndexedCards(
   indexed: readonly IndexedCard[],
   query: string,
+  filters: CardFilters,
   getPriceCents?: (cardId: string) => number | null,
-  limit = 80
+  limit = 200
 ): CardSummary[] {
   const { fullNorm, tokens } = parseQuery(query);
-  if (tokens.length === 0) return [];
+  const filtering = activeFilterCount(filters) > 0;
+  if (tokens.length === 0) {
+    if (!filtering) return [];
+    return indexed
+      .filter((entry) => matchesFilters(entry.facets, filters))
+      .sort((a, b) => b.setOrder - a.setOrder)
+      .map(toCardSummary);
+  }
 
   const scored: { entry: IndexedCard; score: number }[] = [];
 
   for (let i = 0; i < indexed.length; i += 1) {
     const entry = indexed[i]!;
+    if (filtering && !matchesFilters(entry.facets, filters)) continue;
     const baseScore = scoreIndexedCard(entry, tokens, fullNorm);
     if (baseScore <= 0) continue;
 
@@ -374,21 +488,7 @@ export function searchIndexedCards(
 
   scored.sort((a, b) => b.score - a.score);
 
-  const top = scored.slice(0, limit);
-  return top.map(({ entry }) => {
-    const [id, name, number, , setId, , , rarity, , thumb] = entry.row;
-    return {
-      id,
-      name,
-      supertype: 'Pokémon',
-      subtypes: [],
-      types: [],
-      number,
-      rarity: rarity || undefined,
-      setId,
-      thumb,
-    };
-  });
+  return scored.slice(0, limit).map(({ entry }) => toCardSummary(entry));
 }
 
 export function fuzzyFilterCards(cards: readonly CardSummary[], query: string): CardSummary[] {

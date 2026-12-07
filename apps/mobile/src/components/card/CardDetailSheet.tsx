@@ -1,29 +1,28 @@
-import { useCallback, useEffect, useMemo, useRef, type ComponentRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  cancelAnimation,
   Extrapolation,
   interpolate,
   runOnJS,
+  scrollTo,
   useAnimatedReaction,
+  useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
-  withDelay,
   withSpring,
   type SharedValue,
 } from 'react-native-reanimated';
 import { ChevronIcon } from '../../ui/Icons';
 import { LiquidGlass } from '../../ui/LiquidGlass';
-import { colors, radii } from '../../ui/theme';
+import { projectedDistance, rubberBandClamp, SHEET_SPRING } from '../../ui/sheetPhysics';
+import { colors, fonts, radii } from '../../ui/theme';
 
 const OVERSCROLL_SKIRT = 44;
 
-const SHEET_SPRING = {
-  damping: 27,
-  stiffness: 275,
-  mass: 0.82,
-};
+const GRABBER_SPRING = { damping: 20, stiffness: 320 };
 
 export interface CardDetailSheetProps {
   peekHeight: number;
@@ -38,17 +37,6 @@ export interface CardDetailSheetProps {
   peekDelta?: { label: string; isDown: boolean } | null;
   peekFallbackRight?: string | null;
   children: ReactNode;
-}
-
-function applyRubberBand(value: number, maxTranslateY: number): number {
-  'worklet';
-  if (value < 0) {
-    return -Math.min(30, -value * 0.22);
-  }
-  if (value > maxTranslateY) {
-    return maxTranslateY + Math.min(24, (value - maxTranslateY) * 0.2);
-  }
-  return value;
 }
 
 export function CardDetailSheet({
@@ -68,21 +56,14 @@ export function CardDetailSheet({
   const maxTranslateY = Math.max(0, expandedHeight - peekHeight);
   const maxTranslateYSV = useSharedValue(maxTranslateY);
   const translateY = useSharedValue(expanded ? 0 : maxTranslateY);
-  const entryY = useSharedValue(peekHeight);
   const isExpandedSV = useSharedValue(expanded);
 
-  useEffect(() => {
-    entryY.value = withDelay(
-      45,
-      withSpring(0, { damping: 24, stiffness: 260, mass: 0.78 })
-    );
-  }, [entryY]);
   const isDragging = useSharedValue(0);
-  const dragStartY = useSharedValue(0);
+  const dragOrigin = useSharedValue(0);
+  const ownsDrag = useSharedValue(false);
+  const pullingFromContent = useSharedValue(false);
   const scrollOffsetY = useSharedValue(0);
-  const isPullingSheet = useSharedValue(false);
-  const pullAnchorY = useSharedValue(0);
-  const scrollRef = useRef<ComponentRef<typeof Animated.ScrollView> | null>(null);
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const lastCommittedExpandedRef = useRef(expanded);
   const prevMaxTranslateRef = useRef(maxTranslateY);
 
@@ -126,138 +107,122 @@ export function CardDetailSheet({
     [onExpandedChange]
   );
 
-  const toggleExpanded = useCallback(() => {
-    onExpandedChange(!expanded);
-  }, [expanded, onExpandedChange]);
-
   const handleScroll = useAnimatedScrollHandler({
     onScroll: (e) => {
       scrollOffsetY.value = e.contentOffset.y;
     },
   });
 
-  const headerGesture = useMemo(() => {
-    const snap = (velocityY: number) => {
+  const { headerGesture, bodyGesture } = useMemo(() => {
+    const settleTo = (expand: boolean, velocityY: number) => {
       'worklet';
-      isDragging.value = withSpring(0, { damping: 20, stiffness: 300 });
-      const projected = translateY.value + velocityY * 0.18;
-      const shouldExpand =
-        velocityY < -400
-          ? true
-          : velocityY > 400
-            ? false
-            : projected < maxTranslateY * 0.5;
-      const target = shouldExpand ? 0 : maxTranslateY;
-      isExpandedSV.value = shouldExpand;
-      translateY.value = withSpring(target, { ...SHEET_SPRING, velocity: velocityY });
-      runOnJS(commitExpanded)(shouldExpand);
+      isExpandedSV.value = expand;
+      isDragging.value = withSpring(0, GRABBER_SPRING);
+      translateY.value = withSpring(
+        expand ? 0 : maxTranslateY,
+        { ...SHEET_SPRING, velocity: velocityY },
+        (finished) => {
+          if (finished) runOnJS(commitExpanded)(expand);
+        }
+      );
     };
 
-    const pan = Gesture.Pan()
+    const grab = (translationY: number) => {
+      'worklet';
+      ownsDrag.value = true;
+      pullingFromContent.value = isExpandedSV.value;
+      dragOrigin.value = translateY.value - translationY;
+      isDragging.value = withSpring(1, GRABBER_SPRING);
+    };
+
+    const follow = (translationY: number) => {
+      'worklet';
+      const next = rubberBandClamp(
+        dragOrigin.value + translationY,
+        0,
+        maxTranslateY,
+        OVERSCROLL_SKIRT
+      );
+      translateY.value = pullingFromContent.value ? Math.max(0, next) : next;
+      if (pullingFromContent.value && translateY.value > 0) scrollTo(scrollRef, 0, 0, false);
+    };
+
+    const end = (velocityY: number) => {
+      'worklet';
+      if (!ownsDrag.value) {
+        settleTo(isExpandedSV.value, 0);
+        return;
+      }
+      ownsDrag.value = false;
+      settleTo(translateY.value + projectedDistance(velocityY) < maxTranslateY / 2, velocityY);
+    };
+
+    const headerPan = Gesture.Pan()
       .activeOffsetY([-6, 6])
       .onBegin(() => {
-        dragStartY.value = translateY.value;
+        cancelAnimation(translateY);
       })
-      .onStart(() => {
-        isDragging.value = withSpring(1, { damping: 20, stiffness: 320 });
+      .onStart((e) => {
+        grab(e.translationY);
       })
       .onUpdate((e) => {
-        translateY.value = applyRubberBand(dragStartY.value + e.translationY, maxTranslateY);
+        follow(e.translationY);
       })
       .onEnd((e) => {
-        snap(e.velocityY);
+        end(e.velocityY);
       })
       .onFinalize((e, success) => {
-        if (!success && isDragging.value > 0.05) {
-          snap(e.velocityY);
-        }
+        if (!success) end(e.velocityY);
       });
 
-    const tap = Gesture.Tap()
+    const headerTap = Gesture.Tap()
       .maxDistance(8)
       .onEnd(() => {
-        runOnJS(toggleExpanded)();
+        settleTo(!isExpandedSV.value, 0);
       });
 
-    return Gesture.Exclusive(pan, tap);
-  }, [commitExpanded, dragStartY, isDragging, isExpandedSV, maxTranslateY, toggleExpanded, translateY]);
-
-  const bodyGesture = useMemo(() => {
-    const snap = (velocityY: number) => {
-      'worklet';
-      isDragging.value = withSpring(0, { damping: 20, stiffness: 300 });
-      const projected = translateY.value + velocityY * 0.18;
-      const shouldExpand =
-        velocityY < -420
-          ? true
-          : velocityY > 420
-            ? false
-            : projected < maxTranslateY * 0.48;
-      const target = shouldExpand ? 0 : maxTranslateY;
-      isExpandedSV.value = shouldExpand;
-      translateY.value = withSpring(target, { ...SHEET_SPRING, velocity: velocityY });
-      runOnJS(commitExpanded)(shouldExpand);
-    };
-
-    const pan = Gesture.Pan()
+    const bodyPan = Gesture.Pan()
       .activeOffsetY([-8, 8])
       .failOffsetX([-10, 10])
       .onBegin(() => {
-        dragStartY.value = translateY.value;
-        isPullingSheet.value = false;
-        pullAnchorY.value = 0;
+        cancelAnimation(translateY);
+      })
+      .onStart((e) => {
+        if (!isExpandedSV.value) grab(e.translationY);
       })
       .onUpdate((e) => {
-        if (!isExpandedSV.value) {
-          if (isDragging.value < 0.5) {
-            isDragging.value = withSpring(1, { damping: 20, stiffness: 320 });
-          }
-          translateY.value = applyRubberBand(dragStartY.value + e.translationY, maxTranslateY);
-          return;
+        if (!ownsDrag.value) {
+          if (scrollOffsetY.value > 1 || e.velocityY <= 0) return;
+          grab(e.translationY);
         }
-
-        if (!isPullingSheet.value) {
-          if (scrollOffsetY.value <= 1 && e.translationY > 2) {
-            isPullingSheet.value = true;
-            pullAnchorY.value = e.translationY;
-            isDragging.value = withSpring(1, { damping: 20, stiffness: 320 });
-          } else {
-            return;
-          }
-        }
-
-        const pulled = e.translationY - pullAnchorY.value;
-        translateY.value = pulled > 0 ? applyRubberBand(pulled, maxTranslateY) : 0;
+        follow(e.translationY);
       })
       .onEnd((e) => {
-        if (!isExpandedSV.value || isPullingSheet.value) {
-          isPullingSheet.value = false;
-          snap(e.velocityY);
-        }
+        end(e.velocityY);
       })
       .onFinalize((e, success) => {
-        if (!success && (!isExpandedSV.value || isPullingSheet.value)) {
-          isPullingSheet.value = false;
-          snap(e.velocityY);
-        }
+        if (!success) end(e.velocityY);
       });
 
-    const nativeScroll = Gesture.Native();
-    return Gesture.Simultaneous(pan, nativeScroll);
+    return {
+      headerGesture: Gesture.Exclusive(headerPan, headerTap),
+      bodyGesture: Gesture.Simultaneous(bodyPan, Gesture.Native()),
+    };
   }, [
     commitExpanded,
-    dragStartY,
+    dragOrigin,
     isDragging,
     isExpandedSV,
-    isPullingSheet,
     maxTranslateY,
-    pullAnchorY,
+    ownsDrag,
+    pullingFromContent,
     scrollOffsetY,
+    scrollRef,
     translateY,
   ]);
 
   const sheetAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value + entryY.value }],
+    transform: [{ translateY: translateY.value }],
   }));
 
   const grabberAnimatedStyle = useAnimatedStyle(() => ({
@@ -273,13 +238,6 @@ export function CardDetailSheet({
     opacity: interpolate(progress.value, [0.04, 0.36], [1, 0], Extrapolation.CLAMP),
     transform: [
       { translateY: interpolate(progress.value, [0.04, 0.36], [0, -5], Extrapolation.CLAMP) },
-    ],
-  }));
-
-  const collapseBtnAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0.38, 0.78], [0, 1], Extrapolation.CLAMP),
-    transform: [
-      { scale: interpolate(progress.value, [0.38, 0.78], [0.82, 1], Extrapolation.CLAMP) },
     ],
   }));
 
@@ -310,9 +268,7 @@ export function CardDetailSheet({
         radius={30}
         topRadiusOnly
         fill
-        tintColor={
-          Platform.OS === 'ios' ? 'rgba(18, 22, 34, 0.22)' : 'rgba(14, 18, 28, 0.24)'
-        }
+        tintColor={Platform.OS === 'ios' ? 'rgba(18, 22, 34, 0.22)' : 'rgba(14, 18, 28, 0.24)'}
         style={styles.sheetGlass}
         contentStyle={styles.sheetGlassContent}
       >
@@ -378,15 +334,6 @@ export function CardDetailSheet({
                   ) : (
                     <ChevronIcon direction="up" color={colors.textMuted} size={16} />
                   )}
-                </Animated.View>
-
-                <Animated.View
-                  pointerEvents="none"
-                  style={[styles.collapseWrap, collapseBtnAnimatedStyle]}
-                >
-                  <View style={styles.collapseBtn}>
-                    <ChevronIcon direction="down" color={colors.textSecondary} size={15} />
-                  </View>
                 </Animated.View>
               </View>
             </View>
@@ -463,13 +410,13 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 20,
-    fontWeight: '700',
+    fontFamily: fonts.bold,
     letterSpacing: -0.4,
     color: colors.text,
   },
   subtitle: {
     fontSize: 12,
-    fontWeight: '500',
+    fontFamily: fonts.medium,
     letterSpacing: -0.1,
     color: colors.textSecondary,
   },
@@ -485,30 +432,18 @@ const styles = StyleSheet.create({
   },
   peekPrice: {
     fontSize: 19.5,
-    fontWeight: '700',
+    fontFamily: fonts.bold,
     letterSpacing: -0.35,
     color: colors.text,
   },
   peekDelta: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
   },
   peekMuted: {
     fontSize: 12.5,
-    fontWeight: '500',
+    fontFamily: fonts.medium,
     color: colors.textMuted,
-  },
-  collapseWrap: {
-    position: 'absolute',
-    right: 0,
-  },
-  collapseBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   headerDivider: {
     height: StyleSheet.hairlineWidth,

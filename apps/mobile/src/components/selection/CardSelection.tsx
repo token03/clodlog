@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { BackHandler } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { Easing, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { createStore, useStore, type StoreApi } from 'zustand';
 import { hapticSelect, hapticTap } from '../../ui/haptics';
 
@@ -17,8 +18,9 @@ export interface SelectionAction {
   label: string;
   Icon: ComponentType<{ color?: string; size?: number; filled?: boolean }>;
   tint?: string;
-  active?: boolean;
-  onPress: (ids: string[]) => void;
+  /** Whether the action already applies to the whole selection; drawn filled */
+  isActive?: (ids: ReadonlySet<string>) => boolean;
+  onPress: (ids: ReadonlySet<string>) => void;
 }
 
 interface SelectionState {
@@ -26,12 +28,20 @@ interface SelectionState {
   ids: ReadonlySet<string>;
   /** What the focused screen offers for its selection; rendered by whichever HUD it sits under */
   actions: readonly SelectionAction[];
+  /** Cards the focused screen shows, for selecting them all at once */
+  selectable: readonly string[];
   begin: (cardId: string) => void;
   toggle: (cardId: string) => void;
+  /** Selects every shown card, or none once they all are */
+  toggleAll: () => void;
   clear: () => void;
 }
 
 type SelectionStore = StoreApi<SelectionState>;
+
+export function allSelected(ids: ReadonlySet<string>, selectable: readonly string[]): boolean {
+  return selectable.length > 0 && selectable.every((id) => ids.has(id));
+}
 
 const EMPTY: ReadonlySet<string> = new Set();
 
@@ -40,6 +50,7 @@ function createSelectionStore(): SelectionStore {
     active: false,
     ids: EMPTY,
     actions: [],
+    selectable: [],
     begin: (cardId) => set({ active: true, ids: new Set([cardId]) }),
     toggle: (cardId) =>
       set(({ ids }) => {
@@ -47,16 +58,28 @@ function createSelectionStore(): SelectionStore {
         if (!next.delete(cardId)) next.add(cardId);
         return { ids: next };
       }),
+    toggleAll: () =>
+      set(({ ids, selectable }) => ({
+        ids: allSelected(ids, selectable) ? EMPTY : new Set(selectable),
+      })),
     clear: () => set({ active: false, ids: EMPTY }),
   }));
 }
 
 const SelectionContext = createContext<SelectionStore | null>(null);
+const SelectingProgressContext = createContext<SharedValue<number> | null>(null);
+
+const PROGRESS_TIMING = { duration: 160, easing: Easing.out(Easing.quad) };
 
 /** Scopes a multi-select session; long-press a card to begin */
 export function CardSelectionProvider({ children }: { children: ReactNode }) {
   const [store] = useState(createSelectionStore);
   const active = useStore(store, (s) => s.active);
+  const progress = useSharedValue(0);
+
+  useEffect(() => {
+    progress.value = withTiming(active ? 1 : 0, PROGRESS_TIMING);
+  }, [active, progress]);
 
   useEffect(() => {
     if (!active) return;
@@ -67,7 +90,13 @@ export function CardSelectionProvider({ children }: { children: ReactNode }) {
     return () => sub.remove();
   }, [active, store]);
 
-  return <SelectionContext.Provider value={store}>{children}</SelectionContext.Provider>;
+  return (
+    <SelectionContext.Provider value={store}>
+      <SelectingProgressContext.Provider value={progress}>
+        {children}
+      </SelectingProgressContext.Provider>
+    </SelectionContext.Provider>
+  );
 }
 
 function useSelectionStore(): SelectionStore {
@@ -80,10 +109,22 @@ export function useSelection<T>(selector: (state: SelectionState) => T): T {
   return useStore(useSelectionStore(), selector);
 }
 
-/** Publishes the focused screen's selection actions to the HUD */
-export function useSelectionActions(actions: readonly SelectionAction[]): void {
+/** Eases from 0 to 1 as selection begins; drives per-card dimming on the UI thread without re-rendering cards */
+export function useSelectingProgress(): SharedValue<number> {
+  const progress = useContext(SelectingProgressContext);
+  if (!progress) throw new Error('Card selection hooks must be used inside CardSelectionProvider');
+  return progress;
+}
+
+/** Publishes the focused screen's selection actions and shown cards to the HUD */
+export function useSelectionActions(
+  actions: readonly SelectionAction[],
+  selectable: readonly string[]
+): void {
   const store = useSelectionStore();
-  useFocusEffect(useCallback(() => store.setState({ actions }), [actions, store]));
+  useFocusEffect(
+    useCallback(() => store.setState({ actions, selectable }), [actions, selectable, store])
+  );
 }
 
 /** Reads whether a selection is active at call time, without re-rendering on change */

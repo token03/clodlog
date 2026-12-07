@@ -50,7 +50,9 @@ export function GlassScope({
 
   return (
     <GlassScopeContext.Provider value={value}>
-      <View style={[styles.scope, style]}>{children}</View>
+      <InsideGlassBackgroundContext.Provider value={false}>
+        <View style={[styles.scope, style]}>{children}</View>
+      </InsideGlassBackgroundContext.Provider>
     </GlassScopeContext.Provider>
   );
 }
@@ -150,17 +152,22 @@ export function GlassRim({
 /** Static glass for repeated surfaces (tiles, chips) where a live blur per instance would be too costly */
 export function GlassPanel({
   radius,
+  active = false,
   style,
   contentStyle,
   children,
 }: {
   radius: number;
+  active?: boolean;
   style?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
   children?: ReactNode;
 }) {
   return (
-    <GlassRim style={[styles.overflowHidden, styles.rimPaddingAll, { borderRadius: radius }, style]}>
+    <GlassRim
+      colors={active ? FRESNEL_ACTIVE : FRESNEL_BAR}
+      style={[styles.overflowHidden, styles.rimPaddingAll, { borderRadius: radius }, style]}
+    >
       <View style={[styles.panelFill, { borderRadius: Math.max(radius - 1, 0) }, contentStyle]}>
         {children}
       </View>
@@ -287,9 +294,9 @@ export function LiquidGlass({
           key={`blur-${scope.targetVersion}`}
           blurTarget={scope.targetRef}
           blurMethod="dimezisBlurViewSdk31Plus"
-          blurReductionFactor={isSheet ? 8 : 4}
+          blurReductionFactor={isSheet ? 2 : 4}
           tint="dark"
-          intensity={isSheet ? 22 : 18}
+          intensity={isSheet ? 24 : 18}
           style={[styles.overflowHidden, innerCorners, fill && styles.fill]}
         >
           <View

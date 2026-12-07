@@ -4,13 +4,24 @@ import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
+  Extrapolation,
+  interpolate,
   useAnimatedStyle,
   useSharedValue,
   withSequence,
   withSpring,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
-import { CardsIcon, CloseIcon, GridIcon, ScanFrameIcon, type IconProps } from '../../ui/Icons';
+import {
+  CardsIcon,
+  CloseIcon,
+  GridIcon,
+  ListIcon,
+  ScanFrameIcon,
+  SearchIcon,
+  type IconProps,
+} from '../../ui/Icons';
 import { hapticImpact, hapticSelect, hapticTap } from '../../ui/haptics';
 import { HUD_DOCK_WIDTH, HUD_GAP, HUD_SLOT, HudLayer, useHudSquish } from '../../ui/HudMorph';
 import { LiquidGlass } from '../../ui/LiquidGlass';
@@ -19,6 +30,7 @@ import { usePressScale } from '../../ui/usePressScale';
 import { colors, radii } from '../../ui/theme';
 import { useSelection } from '../selection/CardSelection';
 import { SelectionActions } from '../selection/SelectionActions';
+import { useRunTabAction } from './TabActions';
 import { TabButton } from './TabButton';
 
 const DOCK_PAD = 5;
@@ -35,11 +47,23 @@ type TabScreenConfig = {
   name: TabScreenName;
   title: string;
   Icon: ComponentType<IconProps>;
+  /** The tab's own button beside the scanner, run through the screen's useTabAction */
+  action: { label: string; Icon: ComponentType<IconProps> };
 };
 
 export const TAB_SCREENS: readonly TabScreenConfig[] = [
-  { name: 'index', title: 'Browse', Icon: GridIcon },
-  { name: 'collection', title: 'Collections', Icon: CardsIcon },
+  {
+    name: 'index',
+    title: 'Browse',
+    Icon: GridIcon,
+    action: { label: 'Search cards and sets', Icon: SearchIcon },
+  },
+  {
+    name: 'collection',
+    title: 'Collections',
+    Icon: CardsIcon,
+    action: { label: 'All collections', Icon: ListIcon },
+  },
 ];
 
 export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProps) {
@@ -58,6 +82,10 @@ export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTab
   const dockSquish = useHudSquish(selecting);
   const circleSquish = useHudSquish(selecting);
   const circlePress = usePressScale(0.86);
+  const actionSquish = useHudSquish(state.index);
+  const actionPress = usePressScale(0.86);
+  const runTabAction = useRunTabAction();
+  const focusedAction = TAB_SCREENS.find((tab) => tab.name === state.routes[state.index]?.name);
   const shutterFlash = useSharedValue(0);
 
   useEffect(() => {
@@ -176,7 +204,10 @@ export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTab
             accessibilityLabel={selecting ? 'Cancel selection' : 'Scan card with camera'}
           >
             <LiquidGlass interactive radius={radii.pill} contentStyle={styles.circle}>
-              <Animated.View pointerEvents="none" style={[styles.shutterFlash, shutterFlashStyle]} />
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.shutterFlash, shutterFlashStyle]}
+              />
               <HudLayer shown={!selecting}>
                 <ScanFrameIcon color={colors.text} size={19} />
               </HudLayer>
@@ -186,7 +217,72 @@ export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTab
             </LiquidGlass>
           </Pressable>
         </Animated.View>
+
+        <Animated.View style={[actionSquish, actionPress.style]}>
+          <Pressable
+            onPressIn={actionPress.onPressIn}
+            onPressOut={actionPress.onPressOut}
+            onPress={() => {
+              hapticTap();
+              runTabAction();
+            }}
+            disabled={selecting}
+            hitSlop={8}
+            accessibilityLabel={focusedAction?.action.label}
+          >
+            <LiquidGlass
+              interactive
+              radius={radii.pill}
+              contentStyle={[styles.circle, selecting && styles.dimmed]}
+            >
+              {state.routes.map((route, index) => {
+                const tab = TAB_SCREENS.find((screen) => screen.name === route.name);
+                return tab ? (
+                  <ActionGlyph
+                    key={route.key}
+                    index={index}
+                    activeIndex={activeIndex}
+                    Icon={tab.action.Icon}
+                  />
+                ) : null;
+              })}
+            </LiquidGlass>
+          </Pressable>
+        </Animated.View>
       </View>
+    </Animated.View>
+  );
+}
+
+/**
+ * One tab's glyph in the shared action button. It rides the same spring as the tab highlight,
+ * spinning out as its tab slides away while the next tab's glyph spins in from the other side.
+ */
+function ActionGlyph({
+  index,
+  activeIndex,
+  Icon,
+}: {
+  index: number;
+  activeIndex: SharedValue<number>;
+  Icon: ComponentType<IconProps>;
+}) {
+  const style = useAnimatedStyle(() => {
+    const offset = activeIndex.value - index;
+    const distance = Math.min(Math.abs(offset), 1);
+    return {
+      opacity: interpolate(distance, [0, 0.6], [1, 0], Extrapolation.CLAMP),
+      transform: [
+        { translateX: -offset * 14 },
+        { rotate: `${-offset * 150}deg` },
+        { scale: interpolate(distance, [0, 1], [1, 0.35], Extrapolation.CLAMP) },
+      ],
+    };
+  });
+
+  return (
+    <Animated.View pointerEvents="none" style={[styles.circleOverlay, style]}>
+      <Icon color={colors.text} size={19} />
     </Animated.View>
   );
 }
@@ -241,5 +337,8 @@ const styles = StyleSheet.create({
   },
   fill: {
     flex: 1,
+  },
+  dimmed: {
+    opacity: 0.4,
   },
 });

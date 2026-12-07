@@ -26,3 +26,11 @@ export const radii = {
   sheet: 28,
   pill: 999,
 } as const;
+
+/** Plus Jakarta Sans, one family per weight since custom fonts can't synthesise weights on Android */
+export const fonts = {
+  regular: 'PlusJakartaSans_400Regular',
+  medium: 'PlusJakartaSans_500Medium',
+  semibold: 'PlusJakartaSans_600SemiBold',
+  bold: 'PlusJakartaSans_700Bold',
+} as const;

@@ -23,6 +23,27 @@ CARDS_DIR = TCG_DATA_ROOT / "cards" / "en"
 ASSETS_DIR = REPO_ROOT / "data" / "assets"
 OUT_FILE = REPO_ROOT / "data" / "search-index.json"
 
+SUPERTYPE_CODES = {"Pokémon": "P", "Trainer": "T", "Energy": "E"}
+TYPE_CODES = {
+    "Grass": "G",
+    "Fire": "R",
+    "Water": "W",
+    "Lightning": "L",
+    "Psychic": "P",
+    "Fighting": "F",
+    "Darkness": "D",
+    "Metal": "M",
+    "Fairy": "Y",
+    "Dragon": "N",
+    "Colorless": "C",
+}
+LEGAL_STANDARD = 1
+LEGAL_EXPANDED = 2
+HAS_ABILITY = 1
+HAS_RULE_BOX = 2
+HAS_ANCIENT_TRAIT = 4
+HAS_FLAVOR = 8
+
 
 def load_manifest_thumbs(set_id: str) -> dict[str, str]:
     manifest = json.loads((ASSETS_DIR / set_id / "manifest.json").read_text(encoding="utf-8"))
@@ -37,9 +58,55 @@ def load_manifest_thumbs(set_id: str) -> dict[str, str]:
     return thumbs
 
 
+def type_codes(types: list[str]) -> str:
+    return "".join(TYPE_CODES[t] for t in types)
+
+
+def legal_mask(card: dict) -> int:
+    legalities = card.get("legalities") or {}
+    mask = 0
+    if legalities.get("standard") == "Legal":
+        mask |= LEGAL_STANDARD
+    if legalities.get("expanded") == "Legal":
+        mask |= LEGAL_EXPANDED
+    return mask
+
+
+def has_mask(card: dict) -> int:
+    mask = 0
+    if card.get("abilities"):
+        mask |= HAS_ABILITY
+    if card.get("supertype") == "Pokémon" and card.get("rules"):
+        mask |= HAS_RULE_BOX
+    if card.get("ancientTrait"):
+        mask |= HAS_ANCIENT_TRAIT
+    if card.get("flavorText"):
+        mask |= HAS_FLAVOR
+    return mask
+
+
+def facet_columns(card: dict) -> list:
+    """Filter facets appended after the text columns; see SearchIndexRow in the mobile app"""
+    retreat = card.get("convertedRetreatCost")
+    if retreat is None and card["supertype"] == "Pokémon":
+        retreat = 0
+    return [
+        SUPERTYPE_CODES[card["supertype"]],
+        card.get("subtypes") or [],
+        type_codes(card.get("types") or []),
+        int(card.get("hp") or 0),
+        type_codes([w["type"] for w in card.get("weaknesses") or []]),
+        type_codes([r["type"] for r in card.get("resistances") or []]),
+        -1 if retreat is None else retreat,
+        card.get("regulationMark") or "",
+        legal_mask(card),
+        has_mask(card),
+    ]
+
+
 def main() -> None:
     sets = json.loads(SETS_FILE.read_text(encoding="utf-8"))
-    rows: list[list[str]] = []
+    rows: list[list] = []
 
     for s in sets:
         set_id = s["id"]
@@ -47,6 +114,7 @@ def main() -> None:
         if not card_file.exists():
             continue
         set_name = s.get("name", "")
+        series = s.get("series", "")
         ptcgo_code = s.get("ptcgoCode", "")
         printed_total = str(s.get("printedTotal") or s.get("total") or "")
         thumbs = load_manifest_thumbs(set_id)
@@ -68,6 +136,8 @@ def main() -> None:
                 c.get("rarity", ""),
                 c.get("artist", ""),
                 thumb,
+                *facet_columns(c),
+                series,
             ])
 
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)

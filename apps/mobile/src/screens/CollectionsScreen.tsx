@@ -1,15 +1,10 @@
-import { memo, useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, {
-  runOnJS,
-  useAnimatedRef,
-  useAnimatedScrollHandler,
-  useAnimatedStyle,
-  useSharedValue,
-} from 'react-native-reanimated';
+import PagerView, { type PagerViewOnPageScrollEvent } from 'react-native-pager-view';
+import Animated, { useAnimatedStyle, useEvent, useSharedValue } from 'react-native-reanimated';
 import { CardGrid } from '../components/card/CardGrid';
 import { cardThumbUri } from '../services/cards';
 import { CollectionHeader, HEADER_HEIGHT } from '../components/collection/CollectionHeader';
@@ -17,6 +12,7 @@ import { CollectionsSheet, type CollectionTotals } from '../components/collectio
 import { CollectionIcon } from '../components/collection/CollectionIcon';
 import { useSaveActions } from '../components/collection/useSaveActions';
 import { useSelection, useSelectionActions } from '../components/selection/CardSelection';
+import { useTabAction } from '../components/tab/TabActions';
 import { formatPrice, getPrimaryPriceCents, latestPricesQuery } from '../services/prices';
 import { useCollectionStore, type Collection, type SaveableCard } from '../stores/collectionStore';
 import { AmbientBackdrop } from '../ui/AmbientBackdrop';
@@ -25,14 +21,16 @@ import { hapticSelect } from '../ui/haptics';
 import { usePresentSheet } from '../ui/SheetHost';
 import { tabBarInset, useTabBarVisibility } from '../ui/TabBarVisibilityContext';
 import type { ScrollBarHandlers } from '../ui/useScrollBarVisibility';
-import { colors } from '../ui/theme';
+import { colors, fonts } from '../ui/theme';
 
-const collectionKey = (collection: Collection) => collection.id;
+/** Pages this far from the one being swiped to keep their grids, reached one ring per idle frame */
+const LIVE_PAGE_RADIUS = 2;
+
+const AnimatedPagerView = Animated.createAnimatedComponent(PagerView);
 
 /** Every collection side by side: swipe between them under a slim title rail */
 export function CollectionsScreen() {
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
   const { hideProgress, scrollY, isHidden, scrollHandlers, show, pin } = useTabBarVisibility();
   const { data: latestPrices } = useQuery(latestPricesQuery);
   const collections = useCollectionStore((s) => s.collections);
@@ -41,10 +39,12 @@ export function CollectionsScreen() {
   const selecting = useSelection((s) => s.active);
   const clearSelection = useSelection((s) => s.clear);
 
-  const pagerRef = useAnimatedRef<Animated.FlatList<Collection>>();
+  const pagerRef = useRef<PagerView>(null);
   const position = useSharedValue(0);
+  const selectedPage = useRef(0);
   const [index, setIndex] = useState(0);
-  const [pageHeight, setPageHeight] = useState(0);
+  const [liveCenter, setLiveCenter] = useState(0);
+  const [liveRadius, setLiveRadius] = useState(0);
   const [focusId, setFocusId] = useState<string | null>(null);
   const currentIndex = Math.min(index, collections.length - 1);
   const current = collections[currentIndex]!;
@@ -80,10 +80,12 @@ export function CollectionsScreen() {
 
   const goTo = useCallback(
     (target: number) => {
-      pagerRef.current?.scrollToOffset({ offset: target * width, animated: true });
+      selectedPage.current = target;
+      setLiveCenter(target);
+      pagerRef.current?.setPage(target);
       settle(target);
     },
-    [pagerRef, settle, width]
+    [settle]
   );
 
   useEffect(() => {
@@ -107,34 +109,43 @@ export function CollectionsScreen() {
     pin(selecting ? 'visible' : null);
   }, [pin, selecting]);
 
-  const onPagerScroll = useAnimatedScrollHandler({
-    onScroll: (e) => {
-      position.value = e.contentOffset.x / width;
+  useEffect(() => {
+    if (liveRadius >= LIVE_PAGE_RADIUS) return;
+    const idle = requestIdleCallback(() => setLiveRadius((radius) => radius + 1));
+    return () => cancelIdleCallback(idle);
+  }, [liveRadius]);
+
+  const onPageScroll = useEvent<PagerViewOnPageScrollEvent>(
+    (e) => {
+      'worklet';
+      position.value = e.position + e.offset;
     },
-    onMomentumEnd: (e) => {
-      runOnJS(settle)(Math.round(e.contentOffset.x / width));
-    },
-  });
+    ['onPageScroll']
+  );
 
   const resolveSelected = useCallback(
     (ids: ReadonlySet<string>) => [...ids].flatMap((id) => cardsById[id] ?? []),
     [cardsById]
   );
-  useSelectionActions(useSaveActions(resolveSelected));
+  useSelectionActions(useSaveActions(resolveSelected), current.cardIds);
 
-  const openList = () =>
-    presentSheet((close) => (
-      <CollectionsSheet
-        currentId={current.id}
-        totals={totals}
-        onSelect={(id) => {
-          close();
-          setFocusId(id);
-        }}
-        onCreated={setFocusId}
-        onClose={close}
-      />
-    ));
+  const openList = useCallback(
+    () =>
+      presentSheet((close) => (
+        <CollectionsSheet
+          currentId={current.id}
+          totals={totals}
+          onSelect={(id) => {
+            close();
+            setFocusId(id);
+          }}
+          onCreated={setFocusId}
+          onClose={close}
+        />
+      )),
+    [current.id, presentSheet, totals]
+  );
+  useTabAction(openList);
 
   const barTop = insets.top + 8;
   const contentTop = barTop + HEADER_HEIGHT + 14;
@@ -146,46 +157,39 @@ export function CollectionsScreen() {
     transform: [{ translateY: -hideProgress.value * contentTop }],
   }));
 
-  const renderPage = useCallback(
-    ({ item }: { item: Collection }) => (
-      <CollectionPage
-        collection={item}
-        cardsById={cardsById}
-        totals={totals[item.id]!}
-        pricesByCard={latestPrices?.cards}
-        scrollHandlers={scrollHandlers}
-        width={width}
-        height={pageHeight}
-        contentTop={contentTop}
-        bottomPadding={bottomPadding}
-      />
-    ),
-    [bottomPadding, cardsById, contentTop, latestPrices?.cards, pageHeight, scrollHandlers, totals, width]
-  );
-
   return (
     <View style={styles.root}>
       <AmbientBackdrop scrollY={scrollY} />
 
-      <Animated.FlatList
+      <AnimatedPagerView
         ref={pagerRef}
-        data={collections}
-        keyExtractor={collectionKey}
-        renderItem={renderPage}
-        horizontal
-        pagingEnabled
-        removeClippedSubviews={false}
+        style={styles.pager}
         scrollEnabled={!selecting}
-        showsHorizontalScrollIndicator={false}
-        overScrollMode="never"
-        onLayout={(e) => setPageHeight(e.nativeEvent.layout.height)}
-        onScroll={onPagerScroll}
-        scrollEventThrottle={16}
-        getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
-        initialNumToRender={1}
-        maxToRenderPerBatch={2}
-        windowSize={5}
-      />
+        offscreenPageLimit={LIVE_PAGE_RADIUS}
+        onPageScroll={onPageScroll}
+        onPageSelected={(e) => {
+          selectedPage.current = e.nativeEvent.position;
+          setLiveCenter(e.nativeEvent.position);
+        }}
+        onPageScrollStateChanged={(e) => {
+          if (e.nativeEvent.pageScrollState === 'idle') settle(selectedPage.current);
+        }}
+      >
+        {collections.map((collection, pageIndex) => (
+          <View key={collection.id} style={styles.page}>
+            <CollectionPage
+              collection={collection}
+              live={Math.abs(pageIndex - liveCenter) <= liveRadius}
+              cardsById={cardsById}
+              totals={totals[collection.id]!}
+              pricesByCard={latestPrices?.cards}
+              scrollHandlers={scrollHandlers}
+              contentTop={contentTop}
+              bottomPadding={bottomPadding}
+            />
+          </View>
+        ))}
+      </AnimatedPagerView>
 
       <EdgeFeathers
         topHeight={contentTop}
@@ -211,27 +215,29 @@ export function CollectionsScreen() {
 
 interface CollectionPageProps {
   collection: Collection;
+  /** Off-screen pages beyond the neighbours render an empty frame so swiping never mounts a grid */
+  live: boolean;
   cardsById: Record<string, SaveableCard>;
   totals: CollectionTotals;
   pricesByCard?: Record<string, Record<string, number>>;
   scrollHandlers: ScrollBarHandlers;
-  width: number;
-  height: number;
   contentTop: number;
   bottomPadding: number;
 }
 
-const CollectionPage = memo(function CollectionPage({
+const CollectionPage = memo(function CollectionPage({ live, ...page }: CollectionPageProps) {
+  return live ? <LivePage {...page} /> : null;
+});
+
+function LivePage({
   collection,
   cardsById,
   totals,
   pricesByCard,
   scrollHandlers,
-  width,
-  height,
   contentTop,
   bottomPadding,
-}: CollectionPageProps) {
+}: Omit<CollectionPageProps, 'live'>) {
   const newestFirst = useMemo(
     () => collection.cardIds.flatMap((id) => cardsById[id] ?? []).reverse(),
     [cardsById, collection.cardIds]
@@ -239,14 +245,14 @@ const CollectionPage = memo(function CollectionPage({
 
   if (newestFirst.length === 0) {
     return (
-      <View style={[styles.empty, { width, height }]}>
+      <View style={styles.empty}>
         <CollectionIcon name={collection.icon} size={30} color="rgba(255, 255, 255, 0.14)" />
       </View>
     );
   }
 
   return (
-    <View style={{ width, height }}>
+    <View style={styles.page}>
       <CardGrid
         cards={newestFirst}
         getThumbUri={cardThumbUri}
@@ -262,7 +268,7 @@ const CollectionPage = memo(function CollectionPage({
       />
     </View>
   );
-});
+}
 
 function Summary({ totals }: { totals: CollectionTotals }): ReactElement {
   return (
@@ -280,6 +286,12 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.bg,
   },
+  pager: {
+    flex: 1,
+  },
+  page: {
+    flex: 1,
+  },
   bar: {
     position: 'absolute',
     left: 14,
@@ -294,16 +306,17 @@ const styles = StyleSheet.create({
   },
   value: {
     fontSize: 30,
-    fontWeight: '700',
+    fontFamily: fonts.bold,
     letterSpacing: -0.5,
     color: colors.text,
   },
   count: {
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
     color: colors.textMuted,
   },
   empty: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingBottom: 60,

@@ -1,14 +1,18 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useShallow } from 'zustand/react/shallow';
-import { useCollectionStore } from '../../stores/collectionStore';
+import { isDefaultCollection, useCollectionStore } from '../../stores/collectionStore';
 import { PlusIcon } from '../../ui/Icons';
-import { colors, radii } from '../../ui/theme';
+import { colors, fonts, radii } from '../../ui/theme';
 import { CollectionIcon } from './CollectionIcon';
 
-/** The collections holding a card, as chips; tapping opens the picker */
+/** Custom collections holding a card, as chips; tapping opens the list picker */
 export function CollectionChips({ cardId, onEdit }: { cardId: string; onEdit: () => void }) {
   const holding = useCollectionStore(
-    useShallow((s) => s.collections.filter((collection) => collection.cardIds.includes(cardId)))
+    useShallow((s) =>
+      s.collections.filter(
+        (collection) => !isDefaultCollection(collection.id) && collection.cardIds.includes(cardId)
+      )
+    )
   );
   if (holding.length === 0) return null;
 
@@ -18,9 +22,9 @@ export function CollectionChips({ cardId, onEdit }: { cardId: string; onEdit: ()
       accessibilityLabel="Collections"
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
-      {holding.map(({ id, name, icon }) => (
+      {holding.map(({ id, name, icon, color }) => (
         <View key={id} style={styles.chip}>
-          <CollectionIcon name={icon} size={13} />
+          <CollectionIcon name={icon} color={color} size={13} />
           <Text numberOfLines={1} style={styles.name}>
             {name}
           </Text>
@@ -57,7 +61,7 @@ const styles = StyleSheet.create({
   name: {
     maxWidth: 150,
     fontSize: 13,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
     color: colors.text,
   },
 });

@@ -1,36 +1,34 @@
-import { StyleSheet, View } from 'react-native';
-import { CheckCircleIcon } from '../../ui/Icons';
+import { StyleSheet } from 'react-native';
+import { CheckIcon } from '../../ui/Icons';
+import { GlassPanel } from '../../ui/LiquidGlass';
 import { colors, radii } from '../../ui/theme';
 
-/** Corner check while selecting: an empty ring, filled once selected */
-export function SelectionMark({ selected }: { selected: boolean }) {
+/** Smoked-glass check pill shown on selected cards */
+export function SelectionMark() {
   return (
-    <View pointerEvents="none" style={styles.mark}>
-      {selected ? (
-        <CheckCircleIcon color={colors.text} size={22} filled />
-      ) : (
-        <View style={styles.ring} />
-      )}
-    </View>
+    <GlassPanel
+      active
+      radius={radii.pill}
+      style={styles.mark}
+      contentStyle={styles.fill}
+    >
+      <CheckIcon color={colors.text} size={13} />
+    </GlassPanel>
   );
 }
 
 const styles = StyleSheet.create({
   mark: {
     position: 'absolute',
-    top: 5,
-    right: 5,
+    top: 6,
+    right: 6,
+    pointerEvents: 'none',
+  },
+  fill: {
     width: 22,
     height: 22,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  ring: {
-    width: 18,
-    height: 18,
-    borderRadius: radii.pill,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.9)',
-    backgroundColor: 'rgba(6, 7, 11, 0.3)',
+    backgroundColor: 'rgba(8, 10, 16, 0.80)',
   },
 });

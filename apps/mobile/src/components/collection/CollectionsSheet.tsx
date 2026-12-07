@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { Gesture, GestureDetector, Pressable, ScrollView } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
   useAnimatedReaction,
@@ -14,26 +14,38 @@ import {
   useCollectionStore,
   type Collection,
   type CollectionIconName,
-  type CollectionKind,
+  type SaveableCard,
 } from '../../stores/collectionStore';
 import { GlassSheet } from '../../ui/GlassSheet';
 import { hapticSelect, hapticTap } from '../../ui/haptics';
-import { formatPrice } from '../../services/prices';
-import { GripIcon, PencilIcon, TrashIcon } from '../../ui/Icons';
-import { colors, radii } from '../../ui/theme';
-import { CollectionIcon, IconPicker } from './CollectionIcon';
-import { NewCollectionField } from './NewCollectionField';
+import { CloseIcon, SearchIcon } from '../../ui/Icons';
+import { colors, fonts, radii } from '../../ui/theme';
+import { CollectionForm } from './CollectionForm';
+import {
+  COLLECTION_GRID_GAP,
+  COLLECTION_TILE_HEIGHT,
+  CollectionTile,
+  NewCollectionTile,
+} from './CollectionTile';
 
-const ROW_HEIGHT = 52;
+const TILE_SPRING = { damping: 20, stiffness: 280, mass: 0.6 };
 
 export interface CollectionTotals {
   valueCents: number;
   count: number;
 }
-const DISARM_MS = 2400;
-const ROW_SPRING = { damping: 22, stiffness: 320, mass: 0.6 };
 
-/** Jump to any collection; the pencil switches to renaming, reordering and deleting */
+function slotX(index: number, tileWidth: number): number {
+  'worklet';
+  return (index % 2) * (tileWidth + COLLECTION_GRID_GAP);
+}
+
+function slotY(index: number): number {
+  'worklet';
+  return Math.floor(index / 2) * (COLLECTION_TILE_HEIGHT + COLLECTION_GRID_GAP);
+}
+
+/** Unified 2-column tinted-glass binder vault with smooth 2D drag-and-drop reordering */
 export function CollectionsSheet({
   currentId,
   totals,
@@ -48,333 +60,399 @@ export function CollectionsSheet({
   onClose: () => void;
 }) {
   const collections = useCollectionStore((s) => s.collections);
+  const cardsById = useCollectionStore((s) => s.cards);
   const createCollection = useCollectionStore((s) => s.createCollection);
-  const reorderCollections = useCollectionStore((s) => s.reorderCollections);
+  const renameCollection = useCollectionStore((s) => s.renameCollection);
   const setCollectionIcon = useCollectionStore((s) => s.setCollectionIcon);
-  const [editing, setEditing] = useState(false);
-  const [iconTargetId, setIconTargetId] = useState<string | null>(null);
-  const iconTarget = editing ? collections.find((collection) => collection.id === iconTargetId) : undefined;
-  const order = useSharedValue(collections.map((collection) => collection.id));
+  const deleteCollection = useCollectionStore((s) => s.deleteCollection);
+  const reorderCollections = useCollectionStore((s) => s.reorderCollections);
+
+  const [mode, setMode] = useState<'grid' | 'create' | 'edit'>('grid');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [gridWidth, setGridWidth] = useState(0);
+  const [draggingAny, setDraggingAny] = useState(false);
+
+  const order = useSharedValue(collections.map((c) => c.id));
+  const tileWidthSv = useSharedValue(0);
 
   useEffect(() => {
-    order.value = collections.map((collection) => collection.id);
+    order.value = collections.map((c) => c.id);
   }, [collections, order]);
 
-  const create = (name: string, kind: CollectionKind, icon: CollectionIconName) => {
-    hapticSelect();
-    onCreated(createCollection(name, kind, icon));
+  const editingTarget =
+    mode === 'edit' && editingId ? collections.find((collection) => collection.id === editingId) : undefined;
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const isSearching = normalizedQuery.length > 0;
+
+  const filteredCollections = useMemo(() => {
+    if (!isSearching) return collections;
+    return collections.filter((c) => c.name.toLowerCase().includes(normalizedQuery));
+  }, [collections, isSearching, normalizedQuery]);
+
+  const tileWidth = gridWidth > 0 ? (gridWidth - COLLECTION_GRID_GAP) / 2 : 0;
+  const totalSlots = collections.length + 1;
+  const rows = Math.ceil(totalSlots / 2);
+  const gridHeight = rows * COLLECTION_TILE_HEIGHT + Math.max(0, rows - 1) * COLLECTION_GRID_GAP;
+
+  const title = mode === 'create' ? 'New list' : editingTarget ? 'Edit list' : 'Collections';
+
+  const handleCreate = ({ name, icon, color }: { name: string; icon: CollectionIconName; color: string }) => {
+    setMode('grid');
+    setQuery('');
+    onCreated(createCollection(name, icon, color));
   };
 
-  const pickIconFor = (collectionId: string) => {
-    hapticSelect();
-    setIconTargetId((current) => (current === collectionId ? null : collectionId));
+  const handleSaveEdit = ({
+    name,
+    icon,
+    color,
+  }: {
+    name: string;
+    icon: CollectionIconName;
+    color: string;
+  }) => {
+    if (!editingTarget) return;
+    if (name !== editingTarget.name) renameCollection(editingTarget.id, name);
+    if (icon !== editingTarget.icon || color !== editingTarget.color) {
+      setCollectionIcon(editingTarget.id, icon, color);
+    }
+    setEditingId(null);
+    setMode('grid');
   };
 
-  const toggleEditing = () => {
+  const startEditing = useCallback((collectionId: string) => {
     hapticSelect();
-    setEditing((current) => !current);
+    setEditingId(collectionId);
+    setMode('edit');
+  }, []);
+
+  const handleDeleteEdit = () => {
+    if (!editingTarget) return;
+    deleteCollection(editingTarget.id);
+    setEditingId(null);
+    setMode('grid');
   };
 
-  const editToggle = (
-    <Pressable
-      onPress={toggleEditing}
-      hitSlop={8}
-      accessibilityLabel={editing ? 'Done editing' : 'Edit collections'}
-      style={[styles.editToggle, editing && styles.editToggleOn]}
-    >
-      <PencilIcon color={editing ? colors.bg : colors.textSecondary} size={15} />
-    </Pressable>
-  );
+  const showSearch = mode === 'grid' && collections.length > 6;
 
   return (
-    <GlassSheet visible onClose={onClose} accessory={editToggle}>
-      <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
-        {editing ? (
-          <View style={{ height: collections.length * ROW_HEIGHT }}>
-            {collections.map((collection, index) => (
-              <ManagedRow
-                key={collection.id}
-                collection={collection}
-                initialIndex={index}
-                rowCount={collections.length}
-                order={order}
-                onDrop={reorderCollections}
-                pickingIcon={collection.id === iconTarget?.id}
-                onPickIcon={
-                  isDefaultCollection(collection.id) ? undefined : () => pickIconFor(collection.id)
-                }
+    <GlassSheet visible title={title} maxHeightRatio={0.58} onClose={onClose}>
+      {mode === 'create' ? (
+        <CollectionForm
+          autoFocus
+          submitLabel="Create"
+          onSubmit={handleCreate}
+          onCancel={() => setMode('grid')}
+        />
+      ) : editingTarget ? (
+        <CollectionForm
+          initialName={editingTarget.name}
+          initialIcon={editingTarget.icon}
+          initialColor={editingTarget.color}
+          submitLabel="Save"
+          onSubmit={handleSaveEdit}
+          onDelete={handleDeleteEdit}
+        />
+      ) : (
+        <>
+          {showSearch ? (
+            <View style={styles.searchBar}>
+              <SearchIcon color={colors.textMuted} size={15} />
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Search collections…"
+                placeholderTextColor={colors.textMuted}
+                returnKeyType="search"
+                autoCorrect={false}
+                style={styles.searchInput}
               />
-            ))}
-          </View>
-        ) : (
-          collections.map((collection) => (
-            <JumpRow
-              key={collection.id}
-              collection={collection}
-              totals={totals[collection.id]}
-              current={collection.id === currentId}
-              onPress={() => onSelect(collection.id)}
-            />
-          ))
-        )}
-        {iconTarget ? (
-          <IconPicker
-            value={iconTarget.icon}
-            onChange={(icon) => setCollectionIcon(iconTarget.id, icon)}
-          />
-        ) : null}
-        <NewCollectionField onCreate={create} />
-      </ScrollView>
+              {query.length > 0 ? (
+                <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search">
+                  <CloseIcon color={colors.textMuted} size={14} />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+
+          <ScrollView
+            style={styles.list}
+            scrollEnabled={!draggingAny}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <View
+              onLayout={(e) => {
+                const w = e.nativeEvent.layout.width;
+                if (w > 0 && w !== gridWidth) {
+                  setGridWidth(w);
+                  tileWidthSv.value = (w - COLLECTION_GRID_GAP) / 2;
+                }
+              }}
+              style={styles.gridMeasure}
+            >
+              {isSearching ? (
+                <View style={styles.staticGrid}>
+                  {filteredCollections.map((collection) => (
+                    <View
+                      key={collection.id}
+                      style={[styles.staticTileWrap, tileWidth > 0 && { width: tileWidth }]}
+                    >
+                      <CollectionTile
+                        collection={collection}
+                        cardsById={cardsById}
+                        valueCents={totals[collection.id]?.valueCents}
+                        active={collection.id === currentId}
+                        onPress={() => onSelect(collection.id)}
+                        onEdit={
+                          isDefaultCollection(collection.id) ? undefined : () => startEditing(collection.id)
+                        }
+                      />
+                    </View>
+                  ))}
+                  {filteredCollections.length === 0 ? (
+                    <Text style={styles.noMatches}>No matching collections</Text>
+                  ) : null}
+                </View>
+              ) : (
+                <View style={{ height: gridHeight }}>
+                  {tileWidth > 0 ? (
+                    <>
+                      {collections.map((collection, index) => (
+                        <DraggableTile
+                          key={collection.id}
+                          collection={collection}
+                          initialIndex={index}
+                          count={collections.length}
+                          tileWidth={tileWidth}
+                          tileWidthSv={tileWidthSv}
+                          order={order}
+                          cardsById={cardsById}
+                          valueCents={totals[collection.id]?.valueCents}
+                          current={collection.id === currentId}
+                          onDragStateChange={setDraggingAny}
+                          onDrop={reorderCollections}
+                          onSelect={onSelect}
+                          onEdit={isDefaultCollection(collection.id) ? undefined : startEditing}
+                        />
+                      ))}
+
+                      <View
+                        style={[
+                          styles.absTile,
+                          {
+                            width: tileWidth,
+                            height: COLLECTION_TILE_HEIGHT,
+                            transform: [
+                              {
+                                translateX: slotX(collections.length, tileWidth),
+                              },
+                              { translateY: slotY(collections.length) },
+                            ],
+                          },
+                        ]}
+                      >
+                        <NewCollectionTile
+                          onPress={() => {
+                            hapticSelect();
+                            setMode('create');
+                          }}
+                        />
+                      </View>
+                    </>
+                  ) : null}
+                </View>
+              )}
+            </View>
+          </ScrollView>
+        </>
+      )}
     </GlassSheet>
   );
 }
 
-function JumpRow({
-  collection,
-  totals,
-  current,
-  onPress,
-}: {
-  collection: Collection;
-  totals?: CollectionTotals;
-  current: boolean;
-  onPress: () => void;
-}) {
-  const valueCents = totals?.valueCents ?? 0;
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityState={{ selected: current }}
-      style={({ pressed }) => [styles.jumpRow, current && styles.jumpRowCurrent, pressed && styles.pressed]}
-    >
-      <CollectionIcon name={collection.icon} size={15} />
-      <Text numberOfLines={1} style={[styles.jumpName, current && styles.jumpNameCurrent]}>
-        {collection.name}
-      </Text>
-      {valueCents > 0 ? <Text style={styles.jumpValue}>{formatPrice(valueCents)}</Text> : null}
-      <Text style={styles.jumpCount}>{totals?.count ?? 0}</Text>
-    </Pressable>
-  );
-}
-
-interface ManagedRowProps {
+interface DraggableTileProps {
   collection: Collection;
   initialIndex: number;
-  rowCount: number;
+  count: number;
+  tileWidth: number;
+  tileWidthSv: SharedValue<number>;
   order: SharedValue<string[]>;
+  cardsById: Record<string, SaveableCard>;
+  valueCents?: number;
+  current: boolean;
+  onDragStateChange: (dragging: boolean) => void;
   onDrop: (orderedIds: string[]) => void;
-  pickingIcon: boolean;
-  /** Absent for the default collections, whose icons are fixed */
-  onPickIcon?: () => void;
+  onSelect: (collectionId: string) => void;
+  onEdit?: (collectionId: string) => void;
 }
 
-function ManagedRow({
+const DraggableTile = memo(function DraggableTile({
   collection,
   initialIndex,
-  rowCount,
+  count,
+  tileWidth,
+  tileWidthSv,
   order,
+  cardsById,
+  valueCents,
+  current,
+  onDragStateChange,
   onDrop,
-  pickingIcon,
-  onPickIcon,
-}: ManagedRowProps) {
-  const renameCollection = useCollectionStore((s) => s.renameCollection);
-  const deleteCollection = useCollectionStore((s) => s.deleteCollection);
-  const [name, setName] = useState(collection.name);
-  const [armed, setArmed] = useState(false);
-  const top = useSharedValue(initialIndex * ROW_HEIGHT);
-  const dragStart = useSharedValue(0);
-  const dragging = useSharedValue(false);
+  onSelect,
+  onEdit,
+}: DraggableTileProps) {
   const id = collection.id;
-
-  useEffect(() => {
-    if (!armed) return;
-    const timer = setTimeout(() => setArmed(false), DISARM_MS);
-    return () => clearTimeout(timer);
-  }, [armed]);
+  const tx = useSharedValue(slotX(initialIndex, tileWidth));
+  const ty = useSharedValue(slotY(initialIndex));
+  const scale = useSharedValue(1);
+  const dragging = useSharedValue(false);
+  const startX = useSharedValue(0);
+  const startY = useSharedValue(0);
 
   useAnimatedReaction(
-    () => order.value.indexOf(id),
-    (index, previous) => {
-      if (index !== previous && index >= 0 && !dragging.value) {
-        top.value = withSpring(index * ROW_HEIGHT, ROW_SPRING);
+    () => ({ index: order.value.indexOf(id), w: tileWidthSv.value }),
+    ({ index, w }, prev) => {
+      if (index < 0 || w <= 0 || dragging.value) return;
+      if (!prev || prev.index !== index || prev.w !== w) {
+        tx.value = withSpring(slotX(index, w), TILE_SPRING);
+        ty.value = withSpring(slotY(index), TILE_SPRING);
       }
     }
   );
 
-  const drag = Gesture.Pan()
-    .activateAfterLongPress(120)
-    .onStart(() => {
-      dragging.value = true;
-      dragStart.value = top.value;
-      runOnJS(hapticTap)();
-    })
-    .onUpdate((e) => {
-      const y = Math.min(Math.max(dragStart.value + e.translationY, 0), (rowCount - 1) * ROW_HEIGHT);
-      top.value = y;
-      const from = order.value.indexOf(id);
-      const to = Math.round(y / ROW_HEIGHT);
-      if (from === to) return;
-      const next = order.value.filter((other) => other !== id);
-      next.splice(to, 0, id);
-      order.value = next;
-      runOnJS(hapticSelect)();
-    })
-    .onFinalize(() => {
-      if (!dragging.value) return;
-      dragging.value = false;
-      top.value = withSpring(order.value.indexOf(id) * ROW_HEIGHT, ROW_SPRING);
-      runOnJS(onDrop)(order.value);
-    });
+  const drag = useMemo(
+    () =>
+      Gesture.Pan()
+        .activateAfterLongPress(220)
+        .onStart(() => {
+          dragging.value = true;
+          startX.value = tx.value;
+          startY.value = ty.value;
+          scale.value = withSpring(1.05, TILE_SPRING);
+          runOnJS(onDragStateChange)(true);
+          runOnJS(hapticTap)();
+        })
+        .onUpdate((e) => {
+          const w = tileWidthSv.value;
+          if (w <= 0) return;
+          const nextX = startX.value + e.translationX;
+          const nextY = startY.value + e.translationY;
+          tx.value = nextX;
+          ty.value = nextY;
 
-  const rowStyle = useAnimatedStyle(() => ({
-    zIndex: dragging.value ? 2 : 0,
-    transform: [{ translateY: top.value }, { scale: withSpring(dragging.value ? 1.03 : 1) }],
-    backgroundColor: dragging.value ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0)',
+          const centerX = nextX + w / 2;
+          const centerY = nextY + COLLECTION_TILE_HEIGHT / 2;
+          const col = centerX >= w + COLLECTION_GRID_GAP / 2 ? 1 : 0;
+          const row = Math.max(0, Math.floor(centerY / (COLLECTION_TILE_HEIGHT + COLLECTION_GRID_GAP)));
+          const target = Math.max(0, Math.min(count - 1, row * 2 + col));
+          const from = order.value.indexOf(id);
+
+          if (from >= 0 && target !== from) {
+            const nextOrder = order.value.filter((other) => other !== id);
+            nextOrder.splice(target, 0, id);
+            order.value = nextOrder;
+            runOnJS(hapticSelect)();
+          }
+        })
+        .onFinalize(() => {
+          if (!dragging.value) return;
+          dragging.value = false;
+          const finalIndex = order.value.indexOf(id);
+          if (finalIndex >= 0 && tileWidthSv.value > 0) {
+            tx.value = withSpring(slotX(finalIndex, tileWidthSv.value), TILE_SPRING);
+            ty.value = withSpring(slotY(finalIndex), TILE_SPRING);
+          }
+          scale.value = withSpring(1, TILE_SPRING);
+          runOnJS(onDragStateChange)(false);
+          runOnJS(onDrop)(order.value);
+        }),
+    [count, dragging, id, onDragStateChange, onDrop, order, scale, startX, startY, tileWidthSv, tx, ty]
+  );
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    zIndex: dragging.value ? 20 : 1,
+    transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: scale.value }],
+    shadowOpacity: dragging.value ? 0.35 : 0,
   }));
 
-  const commitName = () => {
-    const trimmed = name.trim();
-    if (!trimmed) setName(collection.name);
-    else if (trimmed !== collection.name) renameCollection(id, trimmed);
-  };
-
-  const pressDelete = () => {
-    hapticTap();
-    if (armed) deleteCollection(id);
-    else setArmed(true);
-  };
-
   return (
-    <Animated.View style={[styles.row, rowStyle]}>
-      <GestureDetector gesture={drag}>
-        <View style={styles.grip} accessibilityLabel="Reorder">
-          <GripIcon color={colors.textMuted} size={18} />
-        </View>
-      </GestureDetector>
-      <Pressable
-        onPress={onPickIcon}
-        disabled={!onPickIcon}
-        hitSlop={6}
-        accessibilityLabel="Change icon"
-        style={[styles.rowIcon, pickingIcon && styles.rowIconPicking]}
+    <GestureDetector gesture={drag}>
+      <Animated.View
+        style={[
+          styles.absTile,
+          styles.dragShadow,
+          { width: tileWidth, height: COLLECTION_TILE_HEIGHT },
+          animatedStyle,
+        ]}
       >
-        <CollectionIcon name={collection.icon} size={15} />
-      </Pressable>
-      <TextInput
-        value={name}
-        onChangeText={setName}
-        onEndEditing={commitName}
-        returnKeyType="done"
-        autoCorrect={false}
-        style={styles.name}
-      />
-      {isDefaultCollection(id) ? (
-        <View style={styles.delete} />
-      ) : (
-        <Pressable
-          onPress={pressDelete}
-          hitSlop={6}
-          accessibilityLabel={armed ? 'Confirm delete' : 'Delete collection'}
-          style={[styles.delete, armed && styles.deleteArmed]}
-        >
-          <TrashIcon color={armed ? colors.text : colors.textMuted} size={17} />
-        </Pressable>
-      )}
-    </Animated.View>
+        <CollectionTile
+          collection={collection}
+          cardsById={cardsById}
+          valueCents={valueCents}
+          active={current}
+          onPress={() => onSelect(id)}
+          onEdit={onEdit && (() => onEdit(id))}
+        />
+      </Animated.View>
+    </GestureDetector>
   );
-}
+});
 
 const styles = StyleSheet.create({
-  list: {
-    flexGrow: 0,
-  },
-  editToggle: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  editToggleOn: {
-    backgroundColor: colors.text,
-  },
-  jumpRow: {
-    height: ROW_HEIGHT,
+  searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 14,
-    borderRadius: radii.md,
+    gap: 8,
+    height: 40,
+    paddingHorizontal: 12,
+    marginBottom: 10,
+    borderRadius: radii.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.glassBorder,
   },
-  jumpRowCurrent: {
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  pressed: {
-    opacity: 0.7,
-  },
-  jumpName: {
+  searchInput: {
     flex: 1,
-    fontSize: 15,
-    color: colors.textSecondary,
-  },
-  jumpNameCurrent: {
-    color: colors.text,
-    fontWeight: '600',
-  },
-  jumpValue: {
+    fontFamily: fonts.regular,
     fontSize: 14,
-    fontWeight: '600',
-    color: colors.text,
-  },
-  jumpCount: {
-    minWidth: 22,
-    textAlign: 'right',
-    fontSize: 13,
-    color: colors.textMuted,
-  },
-  row: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: ROW_HEIGHT,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    borderRadius: radii.md,
-  },
-  rowIcon: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radii.pill,
-  },
-  rowIconPicking: {
-    backgroundColor: colors.surfaceActive,
-  },
-  grip: {
-    width: 40,
-    height: ROW_HEIGHT,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  name: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '600',
     color: colors.text,
     paddingVertical: 0,
   },
-  delete: {
-    width: 38,
-    height: 34,
-    marginRight: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radii.pill,
+  list: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
-  deleteArmed: {
-    backgroundColor: colors.danger,
+  gridMeasure: {
+    width: '100%',
+    paddingBottom: 6,
+  },
+  staticGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: COLLECTION_GRID_GAP,
+  },
+  staticTileWrap: {
+    height: COLLECTION_TILE_HEIGHT,
+  },
+  absTile: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+  },
+  dragShadow: {
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowRadius: 18,
+  },
+  noMatches: {
+    width: '100%',
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    color: colors.textMuted,
+    textAlign: 'center',
+    paddingVertical: 18,
   },
 });

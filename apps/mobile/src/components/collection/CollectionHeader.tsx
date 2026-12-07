@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Canvas, Fill, Shader } from '@shopify/react-native-skia';
+import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Extrapolation,
   interpolate,
@@ -13,8 +14,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import type { Collection } from '../../stores/collectionStore';
-import { HUD_GAP, HUD_SLOT } from '../../ui/HudMorph';
-import { ListIcon } from '../../ui/Icons';
+import { HUD_SLOT } from '../../ui/HudMorph';
 import { LiquidGlass } from '../../ui/LiquidGlass';
 import {
   buildMetaballUniforms,
@@ -22,7 +22,7 @@ import {
   METABALL_SPRING,
   type PillSegment,
 } from '../../ui/metaballPillShader';
-import { colors, radii } from '../../ui/theme';
+import { colors, fonts, radii } from '../../ui/theme';
 import { CollectionIcon } from './CollectionIcon';
 
 export const HEADER_HEIGHT = HUD_SLOT;
@@ -94,6 +94,17 @@ export function CollectionHeader({
     transform: [{ translateX: -trackOffset.value }],
   }));
 
+  const leftFadeStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(trackOffset.value, [0, 14], [0, 1], Extrapolation.CLAMP),
+  }));
+
+  const rightFadeStyle = useAnimatedStyle(() => {
+    const remaining = Math.max(contentWidth.value - railWidthSv.value - trackOffset.value, 0);
+    return {
+      opacity: interpolate(remaining, [0, 14], [0, 1], Extrapolation.CLAMP),
+    };
+  });
+
   const pillUniforms = useDerivedValue(() =>
     buildMetaballUniforms(
       railWidthSv.value,
@@ -144,7 +155,7 @@ export function CollectionHeader({
                         accessibilityState={{ selected: index === currentIndex }}
                         style={styles.segmentPress}
                       >
-                        <CollectionIcon name={collection.icon} size={14} />
+                        <CollectionIcon name={collection.icon} color={collection.color} size={14} />
                         <Text numberOfLines={1} style={styles.name}>
                           {collection.name}
                         </Text>
@@ -152,17 +163,28 @@ export function CollectionHeader({
                     </SegmentItem>
                   ))}
                 </Animated.View>
+                <Animated.View pointerEvents="none" style={[styles.edgeFade, styles.edgeFadeLeft, leftFadeStyle]}>
+                  <LinearGradient
+                    colors={['rgba(10, 12, 18, 0.72)', 'rgba(10, 12, 18, 0)']}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </Animated.View>
+                <Animated.View pointerEvents="none" style={[styles.edgeFade, styles.edgeFadeRight, rightFadeStyle]}>
+                  <LinearGradient
+                    colors={['rgba(10, 12, 18, 0)', 'rgba(10, 12, 18, 0.72)']}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </Animated.View>
               </>
             ) : null}
           </View>
         </LiquidGlass>
       </View>
 
-      <Pressable onPress={onOpenList} hitSlop={6} accessibilityLabel="All collections">
-        <LiquidGlass interactive radius={radii.pill} contentStyle={styles.circle}>
-          <ListIcon color={colors.text} size={18} />
-        </LiquidGlass>
-      </Pressable>
     </View>
   );
 }
@@ -197,7 +219,6 @@ const styles = StyleSheet.create({
     height: HEADER_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: HUD_GAP,
   },
   capsule: {
     flex: 1,
@@ -234,13 +255,19 @@ const styles = StyleSheet.create({
   name: {
     maxWidth: MAX_NAME_WIDTH,
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
     color: colors.text,
   },
-  circle: {
-    width: HUD_SLOT,
-    height: HUD_SLOT,
-    alignItems: 'center',
-    justifyContent: 'center',
+  edgeFade: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 22,
+  },
+  edgeFadeLeft: {
+    left: 0,
+  },
+  edgeFadeRight: {
+    right: 0,
   },
 });

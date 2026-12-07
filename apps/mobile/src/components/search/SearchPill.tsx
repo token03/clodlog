@@ -3,7 +3,7 @@ import { StyleSheet } from 'react-native';
 import { HudLayer } from '../../ui/HudMorph';
 import { SearchIcon } from '../../ui/Icons';
 import { LiquidGlass } from '../../ui/LiquidGlass';
-import { colors, radii } from '../../ui/theme';
+import { colors, fonts, radii } from '../../ui/theme';
 
 export const SEARCH_PILL_HEIGHT = 48;
 export const SEARCH_PLACEHOLDER = 'Cards, sets, numbers, artists';
@@ -36,14 +36,10 @@ export function SearchPill({
 export const searchPillText = StyleSheet.create({
   input: {
     flex: 1,
+    fontFamily: fonts.regular,
     fontSize: 15,
     color: colors.text,
     paddingVertical: 0,
-  },
-  placeholder: {
-    flex: 1,
-    fontSize: 15,
-    color: colors.textMuted,
   },
 });
 

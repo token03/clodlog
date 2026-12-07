@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  Easing,
+  useAnimatedProps,
+  useAnimatedStyle,
+  useDerivedValue,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
 import type { CardVariantPriceMap } from '../../types/catalog';
 import {
@@ -10,13 +18,86 @@ import {
   PRICE_VARIANT_LABELS,
   type PriceRangeKey,
 } from '../../services/prices';
-import { colors } from '../../ui/theme';
+import { colors, fonts } from '../../ui/theme';
 
 const RANGES: readonly PriceRangeKey[] = ['1M', '3M', '1Y', 'ALL'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 const CHART_HEIGHT = 112;
 const PLOT_PAD_TOP = 10;
 const PLOT_PAD_BOTTOM = 10;
+const SAMPLE_SPACING_PX = 1.5;
+const RANGE_MORPH = { duration: 420, easing: Easing.out(Easing.cubic) };
+
+const AnimatedPath = Animated.createAnimatedComponent(Path);
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+
+/** Heights of the polyline at evenly spaced x, so any two ranges share points and can morph */
+function resampleHeights(coords: readonly { x: number; y: number }[], width: number): number[] {
+  const count = Math.max(2, Math.round(width / SAMPLE_SPACING_PX));
+  const heights: number[] = [];
+  let segment = 0;
+  for (let i = 0; i < count; i += 1) {
+    const x = (i / (count - 1)) * width;
+    while (segment < coords.length - 2 && coords[segment + 1]!.x < x) segment += 1;
+    const a = coords[segment]!;
+    const b = coords[segment + 1]!;
+    const t = b.x === a.x ? 0 : Math.min(1, Math.max(0, (x - a.x) / (b.x - a.x)));
+    heights.push(a.y + (b.y - a.y) * t);
+  }
+  return heights;
+}
+
+function linePath(heights: readonly number[], width: number): string {
+  'worklet';
+  if (heights.length < 2) return `M0 ${CHART_HEIGHT}`;
+  let d = '';
+  const last = heights.length - 1;
+  for (let i = 0; i <= last; i += 1) {
+    d += `${i === 0 ? 'M' : 'L'}${((i / last) * width).toFixed(1)} ${heights[i]!.toFixed(1)} `;
+  }
+  return d;
+}
+
+/** Eases the drawn line from whatever is on screen to `heights` whenever they change */
+function useMorphingLine(heights: number[] | null, width: number) {
+  const from = useSharedValue<number[]>([]);
+  const to = useSharedValue<number[]>([]);
+  const progress = useSharedValue(1);
+  const widthSv = useSharedValue(width);
+
+  useEffect(() => {
+    if (!heights) return;
+    const shown = to.value;
+    const start = from.value;
+    const t = progress.value;
+    const sameShape = shown.length === heights.length && widthSv.value === width;
+    from.value = sameShape ? shown.map((y, i) => start[i]! + (y - start[i]!) * t) : heights;
+    to.value = heights;
+    widthSv.value = width;
+    progress.value = 0;
+    progress.value = withTiming(1, RANGE_MORPH);
+  }, [from, heights, progress, to, width, widthSv]);
+
+  const current = useDerivedValue(() => {
+    const t = progress.value;
+    const start = from.value;
+    return to.value.map((y, i) => start[i]! + (y - start[i]!) * t);
+  });
+
+  const lineProps = useAnimatedProps(() => ({ d: linePath(current.value, widthSv.value) }));
+  const areaProps = useAnimatedProps(() => {
+    const w = widthSv.value.toFixed(1);
+    return {
+      d: `${linePath(current.value, widthSv.value)}L${w} ${CHART_HEIGHT} L0 ${CHART_HEIGHT} Z`,
+    };
+  });
+  const endDotProps = useAnimatedProps(() => ({
+    cx: widthSv.value,
+    cy: current.value[current.value.length - 1] ?? 0,
+  }));
+
+  return { lineProps, areaProps, endDotProps };
+}
 
 interface PriceHistoryCardProps {
   priceMap: CardVariantPriceMap;
@@ -108,15 +189,24 @@ export function PriceHistoryCard({
       return { x, y };
     });
 
-    const linePath = coords
-      .map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
-      .join(' ');
-    const last = coords[coords.length - 1]!;
-    const first = coords[0]!;
-    const areaPath = `${linePath} L${last.x.toFixed(1)} ${CHART_HEIGHT} L${first.x.toFixed(1)} ${CHART_HEIGHT} Z`;
-
-    return { coords, linePath, areaPath, last, minDay, maxDay, daySpan };
+    return { coords, minDay, maxDay, daySpan };
   }, [summary, chartWidth]);
+
+  const heights = useMemo(
+    () => (geometry ? resampleHeights(geometry.coords, chartWidth) : null),
+    [geometry, chartWidth]
+  );
+  const morph = useMorphingLine(heights, chartWidth);
+
+  const [rangeRowWidth, setRangeRowWidth] = useState(0);
+  const rangeIndex = useSharedValue(RANGES.indexOf(range));
+  useEffect(() => {
+    rangeIndex.value = withTiming(RANGES.indexOf(range), RANGE_MORPH);
+  }, [range, rangeIndex]);
+  const rangeIndicatorStyle = useAnimatedStyle(() => ({
+    width: rangeRowWidth / RANGES.length,
+    transform: [{ translateX: (rangeIndex.value * rangeRowWidth) / RANGES.length }],
+  }));
 
   const timeTicks = useMemo(() => {
     if (!geometry) return [];
@@ -270,9 +360,9 @@ export function PriceHistoryCard({
                       <Stop offset="1" stopColor={strokeColor} stopOpacity={0} />
                     </LinearGradient>
                   </Defs>
-                  <Path d={geometry.areaPath} fill="url(#priceFill)" />
-                  <Path
-                    d={geometry.linePath}
+                  <AnimatedPath animatedProps={morph.areaProps} fill="url(#priceFill)" />
+                  <AnimatedPath
+                    animatedProps={morph.lineProps}
                     stroke={strokeColor}
                     strokeWidth={2}
                     strokeLinecap="round"
@@ -311,12 +401,7 @@ export function PriceHistoryCard({
                       />
                     </>
                   ) : (
-                    <Circle
-                      cx={geometry.last.x}
-                      cy={geometry.last.y}
-                      r={3.5}
-                      fill={strokeColor}
-                    />
+                    <AnimatedCircle animatedProps={morph.endDotProps} r={3.5} fill={strokeColor} />
                   )}
                 </Svg>
               ) : null}
@@ -331,15 +416,15 @@ export function PriceHistoryCard({
             ))}
           </View>
 
-          <View style={styles.rangeRow}>
+          <View
+            style={styles.rangeRow}
+            onLayout={(e) => setRangeRowWidth(e.nativeEvent.layout.width)}
+          >
+            <Animated.View style={[styles.rangeIndicator, rangeIndicatorStyle]} />
             {RANGES.map((r) => {
               const active = r === range;
               return (
-                <Pressable
-                  key={r}
-                  onPress={() => setRange(r)}
-                  style={[styles.rangeTab, active && styles.rangeTabActive]}
-                >
+                <Pressable key={r} onPress={() => setRange(r)} style={styles.rangeTab}>
                   <Text style={[styles.rangeText, active && styles.rangeTextActive]}>{r}</Text>
                 </Pressable>
               );
@@ -384,7 +469,7 @@ const styles = StyleSheet.create({
   },
   marketTabText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
     letterSpacing: 0.6,
     color: colors.textMuted,
   },
@@ -392,6 +477,7 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
   marketMetaLabel: {
+    fontFamily: fonts.regular,
     fontSize: 11.5,
     color: colors.textMuted,
     paddingBottom: 7,
@@ -418,15 +504,16 @@ const styles = StyleSheet.create({
   },
   priceValue: {
     fontSize: 26,
-    fontWeight: '700',
+    fontFamily: fonts.bold,
     letterSpacing: -0.5,
     color: colors.text,
   },
   deltaText: {
     fontSize: 13.5,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
   },
   variantSub: {
+    fontFamily: fonts.regular,
     fontSize: 12,
     color: colors.textMuted,
   },
@@ -451,21 +538,21 @@ const styles = StyleSheet.create({
   },
   variantTabLabel: {
     fontSize: 12.5,
-    fontWeight: '500',
+    fontFamily: fonts.medium,
     color: colors.textMuted,
   },
   variantTabLabelActive: {
     color: colors.text,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
   },
   variantTabPrice: {
     fontSize: 12.5,
-    fontWeight: '500',
+    fontFamily: fonts.medium,
     color: colors.textMuted,
   },
   variantTabPriceActive: {
     color: colors.textSecondary,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
   },
   chartSection: {
     marginTop: 12,
@@ -481,6 +568,7 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   axisText: {
+    fontFamily: fonts.regular,
     fontSize: 11,
     color: colors.textMuted,
   },
@@ -492,20 +580,22 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     paddingVertical: 8,
-    borderBottomWidth: 1.5,
-    borderBottomColor: 'transparent',
   },
-  rangeTabActive: {
-    borderBottomColor: colors.text,
+  rangeIndicator: {
+    position: 'absolute',
+    left: 0,
+    bottom: 0,
+    height: 1.5,
+    backgroundColor: colors.text,
   },
   rangeText: {
     fontSize: 12,
-    fontWeight: '500',
+    fontFamily: fonts.medium,
     letterSpacing: 0.4,
     color: colors.textMuted,
   },
   rangeTextActive: {
     color: colors.text,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
   },
 });

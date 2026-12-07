@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text } from 'react-native';
 import { Image } from 'expo-image';
 import Animated from 'react-native-reanimated';
 import type { CardSet } from '@clodlog/shared';
-import { colors, radii } from '../../ui/theme';
+import { colors, fonts, radii } from '../../ui/theme';
 import { useSetPress } from './useSetPress';
 
 export const SET_TILE_WIDTH = 118;
@@ -46,7 +46,7 @@ const styles = StyleSheet.create({
   },
   name: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
     color: colors.text,
   },
 });

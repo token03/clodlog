@@ -4,9 +4,9 @@ import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reani
 
 interface EdgeFeathersProps {
   topHeight?: number;
-  bottomHeight: number;
+  bottomHeight?: number;
   /** Chrome hide progress; the bottom feather thins as the bar slides away */
-  hideProgress: SharedValue<number>;
+  hideProgress?: SharedValue<number>;
 }
 
 const TOP_COLORS = ['rgba(6, 7, 11, 0.72)', 'rgba(6, 7, 11, 0)'] as const;
@@ -14,7 +14,7 @@ const BOTTOM_COLORS = ['rgba(6, 7, 11, 0)', 'rgba(6, 7, 11, 0.78)'] as const;
 
 export function EdgeFeathers({ topHeight, bottomHeight, hideProgress }: EdgeFeathersProps) {
   const bottomStyle = useAnimatedStyle(() => ({
-    opacity: 1 - hideProgress.value * 0.72,
+    opacity: 1 - (hideProgress?.value ?? 0) * 0.72,
   }));
 
   return (
@@ -26,9 +26,14 @@ export function EdgeFeathers({ topHeight, bottomHeight, hideProgress }: EdgeFeat
           style={[styles.top, { height: topHeight }]}
         />
       ) : null}
-      <Animated.View pointerEvents="none" style={[styles.bottom, { height: bottomHeight }, bottomStyle]}>
-        <LinearGradient colors={BOTTOM_COLORS} style={StyleSheet.absoluteFill} />
-      </Animated.View>
+      {bottomHeight ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.bottom, { height: bottomHeight }, bottomStyle]}
+        >
+          <LinearGradient colors={BOTTOM_COLORS} style={StyleSheet.absoluteFill} />
+        </Animated.View>
+      ) : null}
     </>
   );
 }

@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import { useAnimatedStyle, useSharedValue, withDelay, withSpring } from 'react-native-reanimated';
 
 const PRESS_SPRING = {
   damping: 18,
@@ -7,16 +7,27 @@ const PRESS_SPRING = {
   mass: 0.45,
 };
 
+const MIN_PRESSED_MS = 110;
+
+/**
+ * Press-in and press-out are worklets, so gestures can drive the scale on the UI thread. A quick
+ * tap still holds the pressed scale long enough to be seen.
+ */
 export function usePressScale(pressedScale: number) {
   const scale = useSharedValue(1);
+  const pressedAt = useSharedValue(0);
 
   const onPressIn = useCallback(() => {
+    'worklet';
+    pressedAt.value = Date.now();
     scale.value = withSpring(pressedScale, PRESS_SPRING);
-  }, [pressedScale, scale]);
+  }, [pressedAt, pressedScale, scale]);
 
   const onPressOut = useCallback(() => {
-    scale.value = withSpring(1, PRESS_SPRING);
-  }, [scale]);
+    'worklet';
+    const heldMs = Date.now() - pressedAt.value;
+    scale.value = withDelay(Math.max(0, MIN_PRESSED_MS - heldMs), withSpring(1, PRESS_SPRING));
+  }, [pressedAt, scale]);
 
   const style = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
